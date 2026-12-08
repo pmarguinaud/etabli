@@ -1,0 +1,40 @@
+# Run-control file of the shell opened on a failed build (bash, inside the image).
+# ETABLI_BUILD: the build directory; ETABLI_DEBUG_STEP: the step that failed.
+
+[ -f /etc/bash.bashrc ] && source /etc/bash.bashrc
+[ -f "$HOME/.etabli/bashrc" ] && source "$HOME/.etabli/bashrc"
+
+source "$ETABLI_BUILD/.etabli/env.sh"
+source "$ETABLI_CODE/recipes/common.sh"
+source "$ETABLI_RECIPE"
+
+etabli_log ()
+{
+  less +G "$BUILD/.etabli/log"
+}
+
+# The runtime sets PROMPT_COMMAND to force its own prompt on the first command
+unset PROMPT_COMMAND
+PS1="[etabli debug $ETABLI_NAME/$ETABLI_VERSION @ $ETABLI_DEBUG_STEP] \w\$ "
+
+echo
+echo "  $ETABLI_COMPONENT failed at step $ETABLI_DEBUG_STEP"
+echo "  build directory: $BUILD"
+echo "  log:             $BUILD/.etabli/log   (etabli_log to read it)"
+echo "  install prefix:  $PREFIX"
+if [ "$etabli_env_ok" != 1 ]
+then
+  echo "  WARNING: a module of the build environment did not load"
+fi
+echo
+echo "  The steps are functions: $(for s in $(etabli_steps); do printf 'etabli_%s ' $s; done)"
+echo "  each runs like the driver does (set -e -x, in \$BUILD). The recipe is $ETABLI_RECIPE"
+echo "  Type exit to go back to etabli (resume, start again or abort)."
+echo
+
+if [ -d "$SRC" ]
+then
+  cd "$SRC"
+else
+  cd "$BUILD"
+fi

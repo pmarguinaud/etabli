@@ -1,0 +1,255 @@
+"""Unit tests (standard library unittest; run with Python 3.6 and a recent Python):
+
+    python3 -m unittest discover -s tests -v
+"""
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from etabli import catalogue, config, image, install, modules, run, runtime  # noqa: E402
+from etabli.util import Die, is_under, read_text  # noqa: E402
+
+
+class TmpDir(unittest.TestCase):
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='etabli-test-')
+        self.env = dict(os.environ)
+        for v in ('ETABLI_SITE', 'ETABLI_CONFIG', 'ETABLI_BINDS', 'ETABLI_LABEL'):
+            os.environ.pop(v, None)
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self.env)
+        for d, subdirs, files in os.walk(self.tmp):
+            os.chmod(d, 0o755)
+            for f in files:
+                p = os.path.join(d, f)
+                if not os.path.islink(p):
+                    os.chmod(p, 0o644)
+        shutil.rmtree(self.tmp)
+
+    def cfg(self, text, site='laptop'):
+        path = os.path.join(self.tmp, 'user.ini')
+        with open(path, 'w') as f:
+            f.write(text)
+        os.environ['ETABLI_CONFIG'] = path
+        return config.Config(site)
+
+
+class TestConfig(TmpDir):
+
+    def test_interpolation(self):
+        os.environ['ETABLI_TEST_VAR'] = 'xyz'
+        c = self.cfg('[paths]\nroot = /a/${env:ETABLI_TEST_VAR}  # comment\n')
+        self.assertEqual(c.root(), '/a/xyz')
+        self.assertEqual(c.get('paths', 'sources'), '/a/xyz/sources')
+
+    def test_dollar_in_environment(self):
+        os.environ['ETABLI_TEST_VAR'] = 'a$b'
+        c = self.cfg('[paths]\nroot = /${env:ETABLI_TEST_VAR}\n')
+        self.assertEqual(c.root(), '/a$b')
+
+    def test_root_required(self):
+        c = self.cfg('[paths]\nroot =\n')
+        self.assertRaises(Die, c.root)
+
+    def test_unknown_site(self):
+        self.assertRaises(Die, config.Config, 'no-such-site')
+
+    def test_site_files_parse(self):
+        for site in config.site_files():
+            c = config.Config(site)
+            c.dump()
+
+
+class TestManifest(unittest.TestCase):
+
+    old = 'a\t1.0\tamd64\nb\t2.0\tamd64\n'
+
+    def test_add_only(self):
+        new = self.old + 'c\t3.0\tamd64\n'
+        added, problems = image.compare_manifests(image.parse_manifest(self.old),
+                                                  image.parse_manifest(new))
+        self.assertEqual(problems, [])
+        self.assertEqual(added, ['c:amd64 3.0'])
+
+    def test_removed_and_changed(self):
+        new = 'a\t1.1\tamd64\nc\t3.0\tamd64\n'
+        added, problems = image.compare_manifests(image.parse_manifest(self.old),
+                                                  image.parse_manifest(new))
+        self.assertEqual(problems, ['a:amd64 1.0 changed to 1.1', 'b:amd64 2.0 removed'])
+
+    def test_label(self):
+        self.assertEqual(image.make_label('ubuntu', '26.04', '20260610T000000Z'),
+                         'ubuntu-26.04-20260610')
+        self.assertRaises(Die, image.make_label, 'ubuntu', '26.04', 'x')
+
+    def test_packages_list(self):
+        pkgs = image.read_packages_list(os.path.join(image.IMAGE_DIR, 'packages.list'))
+        self.assertIn('gfortran', pkgs)
+        self.assertEqual(len(pkgs), len(set(pkgs)), 'duplicates in image/packages.list')
+
+
+class FakeRuntime(runtime.Singularity):
+    """Images are JSON files: {"labels": {...}, "files": {path: text}}."""
+
+    def labels(self, img):
+        with open(img) as f:
+            return json.load(f)['labels']
+
+    def read_file(self, img, path):
+        with open(img) as f:
+            files = json.load(f)['files']
+        if path not in files:
+            raise Die('no %s in %s' % (path, img))
+        return files[path]
+
+
+class TestInstall(TmpDir):
+
+    def setUp(self):
+        TmpDir.setUp(self)
+        self.root = os.path.join(self.tmp, 'root')
+        self.c = self.cfg('[paths]\nroot = %s\n' % self.root)
+        self.orig = runtime.get
+        runtime.get = lambda cfg: FakeRuntime(cfg)
+
+    def tearDown(self):
+        runtime.get = self.orig
+        TmpDir.tearDown(self)
+
+    def make(self, name, revision, manifest, parent=None, label='ubuntu-26.04-20260610'):
+        labels = {image.L_LABEL: label, image.L_REVISION: str(revision)}
+        if parent:
+            labels[image.L_PARENT] = image.sha256(parent)
+        path = os.path.join(self.tmp, name)
+        with open(path, 'w') as f:
+            json.dump({'labels': labels, 'files': {image.MANIFEST: manifest,
+                                                   '/etabli/defs/r%d.def' % revision: 'def'}}, f)
+        return path
+
+    def test_install_upgrade_rollback(self):
+        r1 = self.make('r1.sif', 1, 'a\t1\tamd64\n')
+        image.install(self.c, r1)
+        lab = image.Label(self.c, 'ubuntu-26.04-20260610')
+        self.assertEqual(lab.current(), 1)
+        image.install(self.c, r1)                       # idempotent
+        self.assertRaises(Die, image.upgrade, self.c, r1)  # not r2
+
+        bad = self.make('bad.sif', 2, 'a\t2\tamd64\n', parent=r1)
+        self.assertRaises(Die, image.upgrade, self.c, bad)  # changes a package
+        orphan = self.make('orphan.sif', 2, 'a\t1\tamd64\nb\t1\tamd64\n', parent=bad)
+        self.assertRaises(Die, image.upgrade, self.c, orphan)  # wrong parent
+
+        r2 = self.make('r2.sif', 2, 'a\t1\tamd64\nb\t1\tamd64\n', parent=r1)
+        image.upgrade(self.c, r2)
+        self.assertEqual(lab.current(), 2)
+        self.assertEqual(lab.revisions(), [1, 2])
+        self.assertTrue(os.path.isfile(lab.path(2, '.packages.txt')))
+        image.install(self.c, r2)                       # current revision again: no-op
+
+        image.rollback(self.c, lab.name, 'r1')
+        self.assertEqual(lab.current(), 1)
+        self.assertRaises(Die, image.install, self.c, r2)   # label exists: use upgrade
+        image.rollback(self.c, lab.name, 'r2')
+        self.assertEqual(run.select(self.c)[1], 2)
+        self.assertEqual(run.select(self.c, revision='r1')[1], 1)
+
+
+class TestBinds(TmpDir):
+
+    def test_binds(self):
+        root = os.path.join(self.tmp, 'root')
+        extra = os.path.join(self.tmp, 'extra')
+        os.makedirs(root)
+        os.makedirs(extra)
+        c = self.cfg('[paths]\nroot = %s\n[run]\nbinds = /nonexistent-dir %s\n' % (root, extra))
+        os.environ['ETABLI_BINDS'] = '%s:/mnt:ro' % extra
+        cwd = os.getcwd()
+        try:
+            os.chdir(extra)
+            b = run.binds(c)
+        finally:
+            os.chdir(cwd)
+        self.assertEqual(b[0], '%s:%s:ro' % (root, root))
+        self.assertIn(extra, b)
+        self.assertIn('%s:/mnt:ro' % extra, b)
+        self.assertNotIn('/nonexistent-dir', b)
+        self.assertEqual(b.count(extra), 1)  # cwd below an existing bind is not repeated
+        self.assertRaises(Die, run.binds, c, ['/nonexistent-dir'])
+
+    def test_is_under(self):
+        self.assertTrue(is_under('/a/b', '/a'))
+        self.assertTrue(is_under('/a', '/a/'))
+        self.assertFalse(is_under('/ab', '/a'))
+
+
+class TestCatalogue(unittest.TestCase):
+
+    def setUp(self):
+        self.cat = catalogue.Catalogue()
+
+    def test_parse(self):
+        for e in self.cat.entries.values():
+            self.assertTrue(os.path.isfile(e.recipe), e.recipe)
+
+    def test_libs_order(self):
+        rocm = self.cat.compiler('rocm', '24.3.0')
+        ids = [c.id for c in self.cat.libs_of(rocm)]
+        self.assertEqual(ids, ['libs/core/ucx/1.17.0', 'libs/rocm-24.3.0/openmpi/5.0.7',
+                               'libs/rocm-24.3.0/hdf5/1.14.6', 'libs/rocm-24.3.0/netcdf-c/4.9.3',
+                               'libs/rocm-24.3.0/netcdf-fortran/4.6.2'])
+        only = [c.module for c in self.cat.libs_of(rocm, ['netcdf-fortran'])]
+        self.assertEqual(only, ['hdf5/1.14.6', 'netcdf-c/4.9.3', 'netcdf-fortran/4.6.2'])
+        nvhpc = self.cat.compiler('nvhpc', '26.9')
+        self.assertEqual([c.module_dir for c in self.cat.libs_of(nvhpc)], ['nvhpc-26.9'] * 3)
+        with self.assertRaises(Die):
+            self.cat.libs_of(nvhpc, ['openmpi'])
+        with self.assertRaises(Die):
+            self.cat.core_lib('hdf5', '1.14.6')
+        self.assertEqual(self.cat.core_lib('mkl', '2026.0').id, 'libs/core/mkl/2026.0')
+
+    def test_recipe_steps(self):
+        self.assertEqual(install.recipe_steps(self.cat.entry('nvhpc', '26.9').recipe), ['extract', 'install', 'check'])
+        self.assertEqual(install.recipe_steps(self.cat.entry('rocm', '24.3.0').recipe), ['install', 'check'])
+        self.assertEqual(install.recipe_steps(self.cat.entry('hdf5', '1.14.6').recipe),
+                         ['extract', 'configure', 'build', 'install', 'check'])
+
+    def test_component_from_id(self):
+        for cid in ('compilers/intel/2026.1', 'libs/core/ucx/1.17.0', 'libs/nvhpc-26.9/netcdf-c/4.9.3'):
+            self.assertEqual(install._component_from_id(self.cat, cid).id, cid)
+
+
+class TestModules(TmpDir):
+
+    def test_modulefiles(self):
+        cfg = self.cfg('[paths]\nroot = %s/root\n' % self.tmp)
+        cat = catalogue.Catalogue()
+        lab = image.Label(cfg, 'ubuntu-26.04-20260610')
+        nv = cat.compiler('nvhpc', '26.9')
+        modules.write(cat, lab, nv)
+        text = read_text(modules.path(lab, nv))
+        self.assertIn('conflict intel nvhpc rocm', text)
+        self.assertIn('setenv NVHPC_DEFAULT_CUDA 12.9', text)
+        self.assertIn('module use %s/modulefiles/nvhpc-26.9' % lab.dir, text)
+        nc = cat.libs_of(nv)[1]
+        os.makedirs(os.path.join(lab.dir, nc.id, 'lib', 'pkgconfig'))
+        os.makedirs(os.path.join(lab.dir, nc.id, 'bin'))
+        modules.write(cat, lab, nc)
+        text = read_text(modules.path(lab, nc))
+        self.assertIn('prereq nvhpc/26.9\nprereq hdf5/1.14.6\n', text)
+        self.assertIn('setenv NETCDF_C_ROOT $prefix', text)
+        self.assertIn('prepend-path PKG_CONFIG_PATH $prefix/lib/pkgconfig', text)
+        self.assertNotIn('lib64', text)
+        self.assertIn('prepend-path PATH', modules.host_text(cfg))
+
+
+if __name__ == '__main__':
+    unittest.main()

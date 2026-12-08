@@ -1,0 +1,22 @@
+# Packages installed in the image, one or more per line.
+# This list may only grow: a revision rN+1 installs the packages listed here that rN does not have.
+# Removing a package, or changing the snapshot, requires a new label.
+
+# build tools
+build-essential make cmake gcc g++ gfortran libgcc-13-dev bison flex gawk fypp
+# version control, network
+git gh wget curl rsync ca-certificates proxychains4
+# Perl (fxtran, IAL tools)
+perl-doc libperl-dev liblocal-lib-perl libxml-libxml-perl libwww-perl libjson-perl libyaml-perl
+libdbi-perl libdbd-sqlite3-perl libterm-readline-perl-perl libfile-type-perl cpanminus
+# Python
+python3 python3-pip python3-venv python3-setuptools
+# libraries
+libxml2-dev libxml2-utils libcurl4-openssl-dev libsqlite3-dev sqlite3 libaec-dev libnuma-dev
+# MPI and interconnect (system OpenMPI; the stacks build their own)
+libopenmpi-dev openmpi-bin libpmix-dev libucx-dev ucx-utils libibverbs-dev librdmacm-dev
+# environment, documentation
+environment-modules locales tzdata man-db manpages manpages-dev command-not-found apt-file
+vim-nox screen xterm xsel xclip tree time jq
+# debugging, profiling
+gdb strace ltrace valgrind linux-perf psmisc htop pciutils

@@ -1,0 +1,14 @@
+# Run-control file of `etabli shell` (bash, inside the image).
+
+[ -f /etc/bash.bashrc ] && source /etc/bash.bashrc
+
+# module command and the label's modules (also done by BASH_ENV for non-interactive bash)
+source "$ETABLI_CODE/etabli/data/bash_env.sh"
+
+# Personal settings for etabli shells (aliases, editing mode, ...): not the host's ~/.bashrc,
+# which is written for the host system
+[ -f "$HOME/.etabli/bashrc" ] && source "$HOME/.etabli/bashrc"
+
+# The runtime sets PROMPT_COMMAND to force its own prompt on the first command
+unset PROMPT_COMMAND
+PS1="[etabli $ETABLI_LABEL $ETABLI_REVISION] \w\$ "

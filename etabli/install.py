@@ -1,0 +1,643 @@
+"""compiler add, libs install, status, debug: build components inside the current image.
+
+A component is installed directly into its final prefix (installers and libtool record their prefix in what they
+install, so building elsewhere and renaming would break them). It counts as installed only when
+<prefix>/.etabli.json exists; a prefix without it is partial and is removed before the next attempt.
+
+Builds run in <tmp>/build/<label>/<component id>/:
+
+    src/              the unpacked sources (recipes may use other directories)
+    .etabli/env.sh    the build environment: compiler module, PREFIX, SRC, NTHREAD, ...
+    .etabli/info.json what is being built, with which image
+    .etabli/step      the step being run
+    .etabli/log       the output of every step
+
+The build directory is removed after a success, and kept after a failure (see `etabli debug`).
+"""
+
+import fcntl
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+
+from . import image, modules, runtime
+from .catalogue import Catalogue
+from .run import select
+from .util import CODE_DIR, Die, code_version, die, info, quote, sha256, warn, write_text, read_text
+
+MARKER = '.etabli.json'
+DATA = os.path.join(CODE_DIR, 'etabli', 'data')
+RECIPE_COMMON = os.path.join(CODE_DIR, 'recipes', 'common.sh')
+STEPS = ('extract', 'configure', 'build', 'install', 'check')
+FAILURE_MODES = ('ask', 'shell', 'xterm', 'abort')
+
+
+# --- state of a component ---------------------------------------------------
+
+def prefix(lab, comp):
+    return os.path.join(lab.dir, comp.id)
+
+
+def state(lab, comp):
+    p = prefix(lab, comp)
+    if os.path.isfile(os.path.join(p, MARKER)):
+        return 'installed'
+    if os.path.lexists(p):
+        return 'partial'
+    return 'absent'
+
+
+def build_dir(cfg, lab, comp_id):
+    return os.path.join(cfg.tmp(), 'build', lab.name, comp_id)
+
+
+def remove_tree(path):
+    """rm -rf, also for read-only trees."""
+    if not os.path.lexists(path):
+        return
+    if os.path.isdir(path) and not os.path.islink(path):
+        subprocess.call(['chmod', '-R', 'u+w', path])
+        shutil.rmtree(path)
+    else:
+        os.unlink(path)
+
+
+def _remove_empty_parents(path, top):
+    d = os.path.dirname(path)
+    while d.startswith(top.rstrip('/') + '/'):
+        try:
+            os.rmdir(d)
+        except OSError:
+            return
+        d = os.path.dirname(d)
+
+
+# --- sources ----------------------------------------------------------------
+
+def _opener(cfg):
+    proxy = cfg.get('build', 'proxy', '')
+    handlers = []
+    if proxy:
+        handlers.append(urllib.request.ProxyHandler({'http': proxy, 'https': proxy}))
+    return urllib.request.build_opener(*handlers)
+
+
+def _download(cfg, url, dest):
+    part = dest + '.partial'
+    info('downloading %s' % url)
+    try:
+        with _opener(cfg).open(url, timeout=120) as r, open(part, 'wb') as f:
+            total = int(r.headers.get('Content-Length') or 0)
+            done = 0
+            shown = -1
+            t0 = time.time()
+            while True:
+                b = r.read(1 << 22)
+                if not b:
+                    break
+                f.write(b)
+                done += len(b)
+                if total and sys.stderr.isatty():
+                    pc = done * 100 // total
+                    if pc != shown:
+                        shown = pc
+                        rate = done / max(time.time() - t0, 1e-3) / 1e6
+                        sys.stderr.write('\r  %3d%% of %.1f GB, %.0f MB/s ' % (pc, total / 1e9, rate))
+                        sys.stderr.flush()
+        if total and sys.stderr.isatty():
+            sys.stderr.write('\n')
+        if total and done != total:
+            die('download of %s incomplete: %d of %d bytes' % (url, done, total))
+    except (OSError, ValueError) as e:
+        if os.path.exists(part):
+            os.unlink(part)
+        die('cannot download %s: %s' % (url, e))
+    return part
+
+
+def fetch(cfg, entry):
+    """Return the path of the entry's file in [paths] sources, downloading and checking it if needed."""
+    sources = cfg.get('paths', 'sources')
+    os.makedirs(sources, exist_ok=True)
+    dest = os.path.join(sources, entry.file)
+    if os.path.isfile(dest):
+        if entry.sha256:
+            got = sha256(dest)
+            if got != entry.sha256:
+                die('%s: sha256 %s, the catalogue says %s; remove the file to download it again'
+                    % (dest, got, entry.sha256))
+        else:
+            die('the catalogue has no sha256 for %s %s; %s has sha256 %s\n'
+                'check it against the vendor\'s, then add it to the catalogue'
+                % (entry.name, entry.version, dest, sha256(dest)))
+        return dest
+    part = _download(cfg, entry.url, dest)
+    got = sha256(part)
+    if not entry.sha256:
+        os.replace(part, dest)
+        die('the catalogue has no sha256 for %s %s; the downloaded file %s has sha256 %s\n'
+            'check it against the vendor\'s, then add it to the catalogue'
+            % (entry.name, entry.version, dest, got))
+    if got != entry.sha256:
+        os.unlink(part)
+        die('%s: downloaded file has sha256 %s, the catalogue says %s' % (entry.url, got, entry.sha256))
+    os.replace(part, dest)
+    return dest
+
+
+def check_space(cfg, comp):
+    need = comp.entry.disk
+    if not need:
+        return
+    for what, path in (('[paths] tmp', cfg.tmp()), ('[paths] root', cfg.root())):
+        d = path
+        while not os.path.exists(d):
+            d = os.path.dirname(d)
+        free = shutil.disk_usage(d).free / 1e9
+        if free < need:
+            die('%s: %.0f GB free in %s (%s), %s needs about %.0f GB'
+                % (comp.module, free, path, what, comp.id, need))
+
+
+# --- the build of one component ------------------------------------------------
+
+def _shell_assign(name, value):
+    return 'export %s=%s\n' % (name, quote([value]))
+
+
+def recipe_steps(recipe):
+    """The steps a recipe defines, in order (read with the host's bash: recipes only define functions)."""
+    if not os.path.isfile(recipe):
+        die('no recipe %s' % recipe)
+    script = ('source %s && source %s && for s in ${ETABLI_STEPS:-%s}; do '
+              'declare -F step_$s > /dev/null && echo $s; done'
+              % (quote([RECIPE_COMMON]), quote([recipe]), ' '.join(STEPS)))
+    p = subprocess.run(['bash', '-c', script], stdout=subprocess.PIPE, universal_newlines=True)
+    if p.returncode != 0:
+        die('cannot read the steps of %s' % recipe)
+    steps = p.stdout.split()
+    for s in steps:
+        if s not in STEPS:
+            die('%s: unknown step %s (known: %s)' % (recipe, s, ' '.join(STEPS)))
+    return steps
+
+
+class Build(object):
+    """The build of one component in one label, with the label's current image."""
+
+    def __init__(self, cfg, cat, lab, comp, rev, img, verbose=False):
+        self.cfg = cfg
+        self.cat = cat
+        self.lab = lab
+        self.comp = comp
+        self.rev = rev
+        self.image = img
+        self.verbose = verbose
+        self.rt = runtime.get(cfg)
+        self.prefix = prefix(lab, comp)
+        self.dir = build_dir(cfg, lab, comp.id)
+        self.meta = os.path.join(self.dir, '.etabli')
+        self.log = os.path.join(self.meta, 'log')
+        self.steps = recipe_steps(comp.entry.recipe)
+        if 'install' not in self.steps:
+            die('%s: the recipe has no install step' % comp.entry.recipe)
+        self.tarball = None
+
+    # environment ------------------------------------------------------------
+
+    def env_script(self, tarball):
+        c = self.comp
+        e = c.entry
+        s = '# Build environment of %s, written by etabli %s\n' % (c.id, code_version())
+        s += '# sourced by the build steps and by the debug shell, inside the image\n\n'
+        values = [
+            ('ETABLI_CODE', CODE_DIR),
+            ('ETABLI_ROOT', self.cfg.root()),
+            ('ETABLI_LABEL', self.lab.name),
+            ('ETABLI_REVISION', image.rev_name(self.rev)),
+            ('ETABLI_COMPONENT', c.id),
+            ('ETABLI_NAME', c.name),
+            ('ETABLI_VERSION', c.version),
+            ('ETABLI_RECIPE', e.recipe),
+            ('ETABLI_MODULEPATH', os.path.join(self.lab.dir, 'modulefiles', 'core')),
+            ('ETABLI_COMPILER', c.compiler.module if c.compiler else ''),
+            ('ETABLI_COMPILER_NAME', c.compiler.name if c.compiler else ''),
+            ('ETABLI_COMPILER_VERSION', c.compiler.version if c.compiler else ''),
+            ('BUILD', self.dir),
+            ('SRC', os.path.join(self.dir, 'src')),
+            ('PREFIX', self.prefix),
+            ('TARBALL', tarball),
+            ('NTHREAD', str(self.cfg.getint('build', 'nthread', 8))),
+            ('TMPDIR', os.path.join(self.dir, 'tmp')),
+        ]
+        values += sorted(e.extra().items())
+        for k, v in values:
+            s += _shell_assign(k, v)
+        s += '\numask 022\n\n'
+        s += '# modules of the image; host module variables are meaningless here\n'
+        s += 'unset LOADEDMODULES _LMFILES_ MODULEPATH\n'
+        s += 'source /usr/share/modules/init/bash\n'
+        s += 'module use "$ETABLI_MODULEPATH"\n'
+        s += 'etabli_env_ok=1\n'
+        loads = []
+        if c.compiler:
+            loads.append(c.compiler.module)
+        loads += [r.module for r in c.requires]
+        for m in loads:
+            s += 'module load %s || etabli_env_ok=0\n' % m
+        return s
+
+    def container_env(self, extra=None):
+        # HOME is set by the runtime itself
+        env = {'USER': os.environ.get('USER', ''), 'LOGNAME': os.environ.get('LOGNAME', ''),
+               'TERM': os.environ.get('TERM', 'dumb'), 'LANG': 'C.UTF-8', 'ETABLI_BUILD': self.dir}
+        env.update(extra or {})
+        return env
+
+    def binds(self):
+        b = [self.cfg.root(), self.cfg.tmp()]
+        sources = self.cfg.get('paths', 'sources')
+        if os.path.isdir(sources):
+            b.append(sources + ':' + sources + ':ro')
+        b.append(CODE_DIR + ':' + CODE_DIR + ':ro')
+        # nested binds are fine; avoid binding the same source twice
+        out = []
+        for spec in b:
+            if spec.split(':')[0] not in [o.split(':')[0] for o in out]:
+                out.append(spec)
+        return out
+
+    def argv(self, inner, pwd=None):
+        return self.rt.exec_argv(self.image, inner, binds=self.binds(), pwd=pwd or self.dir, cleanenv=True)
+
+    # running ----------------------------------------------------------------
+
+    def prepare(self, tarball):
+        remove_tree(self.dir)
+        for d in (self.meta, os.path.join(self.dir, 'tmp')):
+            os.makedirs(d)
+        write_text(os.path.join(self.meta, 'env.sh'), self.env_script(tarball))
+        write_text(os.path.join(self.meta, 'info.json'), json.dumps({
+            'component': self.comp.id, 'module': self.comp.module, 'label': self.lab.name,
+            'revision': image.rev_name(self.rev), 'image': self.image, 'steps': self.steps,
+            'code': code_version()}, indent=1) + '\n')
+        write_text(self.log, '')
+
+    def run_step(self, step):
+        write_text(os.path.join(self.meta, 'step'), step + '\n')
+        info('%s: %s' % (self.comp.id, step))
+        cmd = self.argv(['bash', os.path.join(DATA, 'run-step.sh'), self.dir, step])
+        env = self.rt.host_env(container=self.container_env())
+        with open(self.log, 'a') as log:
+            log.write('\n===== etabli: step %s, %s\n===== %s\n'
+                      % (step, time.strftime('%Y-%m-%dT%H:%M:%S'), quote(cmd)))
+            log.flush()
+            if not self.verbose:
+                return subprocess.call(cmd, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+            p = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT)
+            for line in iter(p.stdout.readline, b''):
+                log.write(line.decode('utf-8', 'replace'))
+                sys.stdout.buffer.write(line)
+                sys.stdout.flush()
+            return p.wait()
+
+    def after_install(self):
+        """Write the modulefile, so that the check step can load it."""
+        modules.write(self.cat, self.lab, self.comp)
+
+    def finish(self):
+        c = self.comp
+        e = c.entry
+        rec = {
+            'component': c.id, 'module': c.module, 'url': e.url, 'file': e.file, 'sha256': e.sha256,
+            'label': self.lab.name, 'revision': image.rev_name(self.rev),
+            'compiler': c.compiler.module if c.compiler else None,
+            'requires': [r.id for r in c.requires],
+            'code': code_version(), 'user': os.environ.get('USER', ''),
+            'date': time.strftime('%Y-%m-%dT%H:%M:%S'),
+        }
+        log_dest = os.path.join(self.prefix, '.etabli.log')
+        shutil.copyfile(self.log, log_dest)
+        group = self.cfg.get('build', 'group', '')
+        if group:
+            subprocess.call(['chgrp', '-R', group, self.prefix])
+        write_text(os.path.join(self.prefix, MARKER), json.dumps(rec, indent=1) + '\n')
+        # installed trees are read-only: nothing changes them by mistake
+        subprocess.call(['chmod', '-R', 'a-w', self.prefix])
+        remove_tree(self.dir)
+        _remove_empty_parents(self.dir, self.cfg.tmp())
+        info('%s: installed' % c.id)
+
+    def go(self, on_failure, start=None):
+        """Run the steps from start (default: a fresh extraction). Returns True when installed."""
+        steps = self.steps
+        i = steps.index(start) if start else 0
+        while i < len(steps):
+            step = steps[i]
+            rc = self.run_step(step)
+            if rc == 0:
+                if step == 'install':
+                    self.after_install()
+                i += 1
+                continue
+            choice = failure(self, step, rc, on_failure)
+            if choice == 'resume':
+                continue
+            if choice == 'restart':
+                remove_tree(self.prefix)
+                self.prepare(self.tarball)
+                i = 0
+                continue
+            die('%s failed at step %s; build directory kept: %s\n'
+                'investigate with: etabli debug %s\n'
+                'then try again with: etabli %s'
+                % (self.comp.id, step, self.dir, self.comp.id, retry_hint(self.comp)))
+        self.finish()
+        return True
+
+
+def retry_hint(comp):
+    if comp.kind == 'compiler':
+        return 'compiler add %s %s' % (comp.name, comp.version)
+    if comp.compiler:
+        return 'libs install %s --only %s' % (comp.compiler.module, comp.name)
+    return 'libs install %s' % comp.module
+
+
+# --- failure handling ---------------------------------------------------------
+
+def _tail(path, n=30):
+    try:
+        with open(path, 'rb') as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - 64 * 1024))
+            lines = f.read().decode('utf-8', 'replace').splitlines()
+    except OSError:
+        return ''
+    return '\n'.join(lines[-n:])
+
+
+def interactive():
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def debug_argv(b, step):
+    """Runtime command for an interactive shell in the build environment."""
+    rc = os.path.join(DATA, 'debug.rc')
+    return b.argv(['bash', '--rcfile', rc, '-i']), b.rt.host_env(container=b.container_env({'ETABLI_DEBUG_STEP': step}))
+
+
+def open_shell(b, step, mode):
+    """Open the debug shell in this terminal (shell) or in a new xterm. Returns False if it could not."""
+    cmd, env = debug_argv(b, step)
+    if mode == 'xterm':
+        if not os.environ.get('DISPLAY'):
+            warn('DISPLAY is not set: no xterm')
+            return False
+        if not shutil.which('xterm'):
+            warn('xterm not found on this host')
+            return False
+        title = 'etabli debug %s @ %s' % (b.comp.module, step)
+        info('debug shell opened in an xterm; etabli waits for it to close')
+        subprocess.call(['xterm', '-T', title, '-e'] + cmd, env=env)
+        return True
+    info('opening a shell in the image (exit it to continue)')
+    subprocess.call(cmd, env=env)
+    return True
+
+
+def _ask(question, choices, default):
+    while True:
+        try:
+            a = input(question).strip().lower()
+        except EOFError:
+            return default
+        if not a:
+            return default
+        for c in choices:
+            if c.startswith(a[0]):
+                return c
+
+
+def failure(b, step, rc, mode):
+    """Report a failed step; maybe open a shell. Returns 'resume', 'restart' or 'abort'."""
+    sys.stderr.write('\n')
+    warn('%s: step %s failed (exit code %d)' % (b.comp.id, step, rc))
+    sys.stderr.write('  build directory: %s\n  log:             %s\n' % (b.dir, b.log))
+    sys.stderr.write('----- last lines of the log -----\n%s\n---------------------------------\n' % _tail(b.log))
+    if mode == 'ask':
+        mode = 'shell' if interactive() else 'abort'
+    if mode == 'abort':
+        return 'abort'
+    if not open_shell(b, step, mode):
+        return 'abort'
+    if not interactive():
+        return 'abort'
+    return _ask('[r]esume from step %s, [s]tart %s again from a fresh extraction, [a]bort? [a] '
+                % (step, b.comp.module), ('resume', 'restart', 'abort'), 'abort')
+
+
+# --- commands -------------------------------------------------------------------
+
+def _failure_mode(cfg, opt):
+    m = opt or cfg.get('build', 'on_failure', 'ask')
+    if m not in FAILURE_MODES:
+        die('on_failure: expected one of %s, got %r' % (', '.join(FAILURE_MODES), m))
+    return m
+
+
+def install_components(cfg, cat, lab, rev, img, comps, on_failure, verbose=False, resume=False):
+    todo = []
+    for c in comps:
+        st = state(lab, c)
+        if st == 'installed':
+            info('%s: already installed' % c.id)
+            continue
+        todo.append(c)
+    if not todo:
+        return
+    info('to install in %s (%s): %s' % (lab.name, image.rev_name(rev), ' '.join(c.id for c in todo)))
+    # download everything first: a missing checksum or a dead link is found before hours of building
+    tarballs = {}
+    for c in todo:
+        tarballs[c.id] = fetch(cfg, c.entry)
+    for c in todo:
+        for r in c.requires + ([c.compiler] if c.compiler else []):
+            if state(lab, r) != 'installed':
+                die('%s needs %s, which is not installed' % (c.id, r.id))
+        b = Build(cfg, cat, lab, c, rev, img, verbose)
+        b.tarball = tarballs[c.id]
+        start = None
+        if resume and os.path.isfile(os.path.join(b.meta, 'step')):
+            start = read_text(os.path.join(b.meta, 'step')).strip()
+            if start not in b.steps:
+                start = None
+        if start:
+            info('%s: resuming at step %s in %s' % (c.id, start, b.dir))
+        else:
+            if state(lab, c) == 'partial':
+                warn('%s: removing the partial install %s' % (c.id, b.prefix))
+                remove_tree(b.prefix)
+                modules.remove(lab, c)
+            check_space(cfg, c)
+            b.prepare(b.tarball)
+        b.go(on_failure, start)
+
+
+def compiler_add(cfg, name, version, label=None, libs=True, on_failure=None, verbose=False, resume=False):
+    cat = Catalogue()
+    comp = cat.compiler(name, version)
+    lab, rev, img = select(cfg, label)
+    comps = [comp] + (cat.libs_of(comp) if libs else [])
+    with lab.lock():
+        install_components(cfg, cat, lab, rev, img, comps, _failure_mode(cfg, on_failure), verbose, resume)
+
+
+def libs_install(cfg, specs, only=None, label=None, on_failure=None, verbose=False, resume=False):
+    cat = Catalogue()
+    lab, rev, img = select(cfg, label)
+    comps = []
+    for spec in specs:
+        e = cat.parse_spec(spec)
+        if e.kind == 'compiler':
+            comp = cat.compiler(e.name, e.version)
+            if state(lab, comp) != 'installed':
+                die('%s is not installed in %s: etabli compiler add %s %s'
+                    % (comp.module, lab.name, comp.name, comp.version))
+            comps += cat.libs_of(comp, only)
+        else:
+            if only:
+                die('--only applies to a compiler, not to %s' % spec)
+            comps.append(cat.core_lib(e.name, e.version))
+    seen = set()
+    comps = [c for c in comps if not (c.id in seen or seen.add(c.id))]
+    with lab.lock():
+        install_components(cfg, cat, lab, rev, img, comps, _failure_mode(cfg, on_failure), verbose, resume)
+
+
+def _installed_tree(lab):
+    """Ids of every prefix below compilers/ and libs/, installed or partial."""
+    out = []
+    for top, depth in (('compilers', 2), ('libs', 3)):
+        base = os.path.join(lab.dir, top)
+
+        def walk(d, rel, n):
+            if n == 0:
+                out.append('/'.join([top] + rel))
+                return
+            if not os.path.isdir(d):
+                return
+            for x in sorted(os.listdir(d)):
+                if not x.startswith('.'):
+                    walk(os.path.join(d, x), rel + [x], n - 1)
+        walk(base, [], depth)
+    return out
+
+
+def status(cfg, label=None):
+    labels = [label] if label else image.labels_installed(cfg)
+    if not labels:
+        print('nothing installed in %s' % cfg.root())
+    for name in labels:
+        lab = image.Label(cfg, name)
+        cur = lab.current()
+        print('%s (current image: %s)' % (name, image.rev_name(cur) if cur else 'none'))
+        bdir = os.path.join(cfg.tmp(), 'build', name)
+        failed = _failed_builds(bdir)
+        busy = _locked(lab)
+        ids = sorted(set(_installed_tree(lab)) | set(failed))
+        for i in ids:
+            m = os.path.join(lab.dir, i, MARKER)
+            if os.path.isfile(m):
+                r = json.loads(read_text(m))
+                print('  %-40s installed  %s  %s by %s, etabli %s'
+                      % (i, r.get('revision', '?'), r.get('date', '?'), r.get('user', '?'), r.get('code', '?')))
+            elif i in failed:
+                step = read_text(os.path.join(bdir, i, '.etabli', 'step')).strip()
+                if busy:
+                    print('  %-40s building?  step %s (an install is running in this label)' % (i, step))
+                else:
+                    print('  %-40s failed     at step %s: etabli debug %s' % (i, step, i))
+            else:
+                print('  %-40s partial    (removed and rebuilt by the next install)' % i)
+        if not ids:
+            print('  no compiler or library')
+
+
+def _locked(lab):
+    """True if an install holds the label's lock."""
+    path = os.path.join(lab.dir, '.lock')
+    if not os.path.exists(path):
+        return False
+    with open(path, 'a') as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        fcntl.flock(f, fcntl.LOCK_UN)
+    return False
+
+
+def _failed_builds(bdir):
+    out = []
+    if not os.path.isdir(bdir):
+        return out
+    for dirpath, dirnames, filenames in os.walk(bdir):
+        if os.path.isfile(os.path.join(dirpath, '.etabli', 'info.json')):
+            out.append(os.path.relpath(dirpath, bdir))
+            dirnames[:] = []
+        elif os.path.basename(dirpath) in ('src', 'tmp'):
+            dirnames[:] = []
+    return sorted(out)
+
+
+def debug(cfg, what, label=None, mode='shell'):
+    """Open the debug shell of a failed build kept in [paths] tmp."""
+    labels = [label] if label else image.labels_installed(cfg)
+    found = []
+    for name in labels:
+        bdir = os.path.join(cfg.tmp(), 'build', name)
+        for i in _failed_builds(bdir):
+            if i == what or i.endswith('/' + what.strip('/')):
+                found.append((name, i))
+    if not found:
+        die('no kept build matches %r (see etabli status)' % what)
+    if len(found) > 1:
+        die('%r matches several builds: %s' % (what, ', '.join('%s:%s' % f for f in found)))
+    name, i = found[0]
+    cat = Catalogue()
+    lab = image.Label(cfg, name)
+    d = os.path.join(cfg.tmp(), 'build', name, i)
+    meta = json.loads(read_text(os.path.join(d, '.etabli', 'info.json')))
+    step = read_text(os.path.join(d, '.etabli', 'step')).strip()
+    comp = _component_from_id(cat, i)
+    rev = image.parse_rev(meta['revision'])
+    img = meta['image']
+    if not os.path.isfile(img):
+        die('the image of this build is gone: %s' % img)
+    b = Build(cfg, cat, lab, comp, rev, img)
+    if not open_shell(b, step, mode):
+        die('could not open the debug shell')
+    info('to try again: etabli %s [--resume]' % retry_hint(comp))
+
+
+def _component_from_id(cat, cid):
+    parts = cid.split('/')
+    if parts[0] == 'compilers' and len(parts) == 3:
+        return cat.compiler(parts[1], parts[2])
+    if parts[0] == 'libs' and len(parts) == 4:
+        if parts[1] == 'core':
+            return cat.core_lib(parts[2], parts[3])
+        for cname in cat.compiler_names():
+            if parts[1].startswith(cname + '-'):
+                comp = cat.compiler(cname, parts[1][len(cname) + 1:])
+                for c in cat.libs_of(comp, [parts[2]]):
+                    if c.id == cid:
+                        return c
+    die('unknown component %s' % cid)
