@@ -83,6 +83,7 @@ def lib_text(lab, comp, prefix):
     for lib in ('lib', 'lib64'):
         if has(lib):
             s += 'prepend-path LD_LIBRARY_PATH $prefix/%s\n' % lib
+            s += 'append-path --delim " " ETABLI_LDFLAGS -Wl,-rpath,$prefix/%s\n' % lib
             if has(lib, 'pkgconfig'):
                 s += 'prepend-path PKG_CONFIG_PATH $prefix/%s/pkgconfig\n' % lib
     if has('share', 'pkgconfig'):
@@ -91,6 +92,21 @@ def lib_text(lab, comp, prefix):
         s += 'prepend-path MANPATH $prefix/share/man\n'
     s += 'prepend-path CMAKE_PREFIX_PATH $prefix\n'
     return s
+
+
+def refresh(cfg, cat, label=None):
+    """Rewrite the modulefiles of every installed component (e.g. after a code upgrade)."""
+    from . import image, install
+    labels = [label] if label else image.labels_installed(cfg)
+    n = 0
+    for name in labels:
+        lab = image.Label(cfg, name)
+        for cid in install._installed_tree(lab):
+            if not os.path.isfile(os.path.join(lab.dir, cid, install.MARKER)):
+                continue
+            write(cat, lab, install._component_from_id(cat, cid))
+            n += 1
+    info('%d modulefile(s) rewritten' % n)
 
 
 def write(cat, lab, comp):

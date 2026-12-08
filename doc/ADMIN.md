@@ -2,171 +2,296 @@
 
 `etabli` installs, below one directory per machine (`[paths] root`):
 
-* container images (Ubuntu, from a fixed apt snapshot), built on another machine;
-* compilers (NVHPC, ROCm, Intel oneAPI) and their libraries (UCX, OpenMPI, HDF5, NetCDF, MKL), built **inside** the image;
-* modulefiles for them, used inside the image, and one host modulefile that puts `etabli` in `PATH`.
+* **container images** (Ubuntu, from a fixed apt snapshot), built on another machine and copied here;
+* **compilers** (NVHPC, ROCm, Intel oneAPI) and **their libraries** (UCX, OpenMPI, HDF5, NetCDF, MKL), built *inside* the image;
+* **modulefiles** for them, used inside the image, and one **host modulefile** that puts `etabli` in `PATH`.
 
-Everything is a subcommand of `etabli`; nobody has to enter the container by hand to install anything.
+Every operation is an `etabli` subcommand. Nobody has to enter the container by hand to install anything, and nothing needs root.
+
+Contents: [overview](#overview) · [1. code and site](#1-install-the-code-and-configure-the-site) ·
+[2. image](#2-install-an-image) · [3. compilers and libraries](#3-add-a-compiler-and-its-libraries) ·
+[4. image upgrade](#4-upgrade-the-image) · [5. failed builds](#5-when-a-build-fails) ·
+[6. new code release](#6-a-new-release-of-etabli) · [7. troubleshooting](#7-troubleshooting) · [8. reference](#8-command-reference)
+
+## Overview
 
 ```
-<root>/                                   e.g. /opt/softs/etabli
+<root>/                                   /opt/softs/etabli on Belenos and Taranis
 ├── code/v1.0/                            this repository, one directory per release
-├── modulefiles-host/etabli/v1.0          host module (etabli host-module)
-├── sources/                              downloaded tarballs and installers, shared by all labels
-└── ubuntu-26.04-20260610/                one label = one image lineage
-    ├── images/{r1.sif,r2.sif,current}    revisions; current -> the one used
+├── modulefiles-host/etabli/<version>     host module (etabli host-module)
+├── sources/                              downloads (tarballs, installers), shared by all labels
+└── ubuntu-26.04-20260610/                a label: one image lineage and everything built with it
+    ├── images/
+    │   ├── r1.sif  r1.packages.txt  r1.json
+    │   ├── r2.sif  ...                   revision 2 = revision 1 + some packages
+    │   └── current -> r2.sif             the revision used by etabli shell/exec and by builds
     ├── compilers/{nvhpc/26.9,rocm/24.3.0,intel/2026.1}
-    ├── libs/core/{ucx/1.17.0,mkl/2026.0}
-    ├── libs/<compiler>-<version>/{openmpi,hdf5,netcdf-c,netcdf-fortran}/<version>
-    └── modulefiles/{core,<compiler>-<version>}/...
+    ├── libs/core/{ucx/1.17.0,mkl/2026.0}                                   built once per label
+    ├── libs/rocm-24.3.0/{openmpi/5.0.7,hdf5/1.14.6,netcdf-c/4.9.3,netcdf-fortran/4.6.2}
+    ├── libs/intel-2026.1/{...same...}
+    ├── libs/nvhpc-26.9/{hdf5,netcdf-c,netcdf-fortran}                      (MPI: HPC-X, in the SDK)
+    └── modulefiles/{core,rocm-24.3.0,intel-2026.1,nvhpc-26.9}/...
 ```
 
-## 0. Requirements
+The label (`ubuntu-26.04-20260610`: distribution, release, apt snapshot date) is in every path because compilers and libraries link
+against the image's glibc, libstdc++ and libgfortran. A new release or snapshot is a new label, where everything is rebuilt, while the old one keeps
+working.
 
-* Python ≥ 3.6 (standard library only), bash, Singularity CE ≥ 4.0 or Apptainer.
-* On the machine that builds images only: `--fakeroot` (or a `/etc/subuid` entry), network access to
-  `snapshot.ubuntu.com` and Docker Hub (proxy allowed).
-* On the target machine: network access (proxy allowed) to the download sites of the catalogue, or the files copied
-  by hand into `<root>/sources` (they are checked against their sha256 either way).
-* Disk: about 100 GB below `<root>` for the three compilers and their libraries, and about 60 GB in `[paths] tmp` while NVHPC is
-  being installed.
+The four tasks:
+
+| task | command | where |
+|---|---|---|
+| install an image | `etabli image build`, then `etabli image install` | build machine, then target |
+| add a compiler | `etabli compiler add nvhpc 26.9` | target |
+| install libraries | included in `compiler add`; also `etabli libs install ...` | target |
+| upgrade the image (add packages) | `etabli image build --from ...`, then `etabli image upgrade` | build machine, then target |
+
+**Space and time** (measured on a 64-core node with a Lustre file system):
+
+| component | installed size | time |
+|---|---|---|
+| NVHPC 26.9 (+ its HDF5, NetCDF) | 34 GB | 15 min (mostly unpacking 17 GB), + 15 min for the libraries |
+| ROCm 24.3.0 | 23 GB | 20 min (unpacking a 10 GB `.tar.bz2` on one core) |
+| Intel 2026.1 compilers | 4.6 GB | 5 min |
+| MKL 2026.0 | 3.7 GB | 2 min |
+| UCX | 60 MB | 5 min |
+| OpenMPI 5.0.7, per compiler | 90 MB | 20 min |
+| HDF5 + NetCDF-C + NetCDF-Fortran, per compiler | 50 MB | 10–15 min |
+| downloads (`sources/`) | 30 GB | depends on the proxy |
+
+Plan for about **100 GB** below `<root>` (downloads included) and **60 GB** free in `[paths] tmp` while NVHPC is being installed.
+`etabli` checks free space before each component.
 
 ## 1. Install the code and configure the site
+
+Requirements: Python ≥ 3.6 (standard library only), bash, Singularity CE ≥ 4.0 or Apptainer.
 
 ```
 mkdir -p /opt/softs/etabli/code
 git clone --branch v1.0 https://github.com/pmarguinaud/etabli /opt/softs/etabli/code/v1.0
-# or: unpack the release tarball there
+# or unpack the release tarball there
 ```
 
-The site file `etc/sites/<site>.ini` (here `belenos.ini`, `taranis.ini`) holds everything that depends on the machine:
+The site file (`etc/sites/belenos.ini`, `etc/sites/taranis.ini`) holds everything that depends on the machine. Defaults are in
+`etc/sites/default.ini`.
 
 ```ini
 [site]
-hosts = belenos* belenoslogin*         # host names that select this file
+hosts = belenos* belenoslogin*          # host names that select this file
 
 [paths]
-root    = /opt/softs/etabli            # everything goes below
-tmp     = /scratch/work/${env:USER}/etabli   # build trees: large, temporary
+root = /opt/softs/etabli                # everything is installed below
+tmp  = /scratch/work/${env:USER}/etabli # build trees: large, temporary, per admin
 
 [build]
-nthread = 32
-proxy   = http://proxy.meteo.fr:11011  # downloads
-group   =                              # optional: chgrp of installed trees
-on_failure = ask                       # see section 5
+nthread    = 32
+proxy      = http://proxy.meteo.fr:11011
+group      =                            # optional: chgrp -R of each installed component
+on_failure = ask                        # section 5
 
 [run]
-binds = /scratch                       # bound in shell/exec when they exist
+binds = /scratch                        # bound in shell/exec when it exists
 ```
 
-Check with `etabli config`. Local changes that should not go back into the repository can live in an extra file named by
-`ETABLI_CONFIG=/path/to/local.ini`.
+* `${env:NAME}` is an environment variable; `${option}` is another option of the same section.
+* `etabli config` prints the site chosen, the files read and the resolved values. **Run it first** on each machine.
+* Local settings that should not go back into the repository go in a separate file named by `ETABLI_CONFIG=/path/to/local.ini`.
+* `--site NAME` or `ETABLI_SITE=NAME` select a site when the host name does not.
 
-Write the host module and link it into the site's module tree:
+Then write the host module and link it into the site's module tree:
 
 ```
 /opt/softs/etabli/code/v1.0/bin/etabli host-module
-# -> /opt/softs/etabli/modulefiles-host/etabli/0.1.0 ; then, for example:
+#   -> /opt/softs/etabli/modulefiles-host/etabli/<version>
 ln -s /opt/softs/etabli/modulefiles-host/etabli /opt/softs/modulefiles/etabli
 module load etabli
+etabli config
 ```
 
-## 2. Install an image (task 1)
+The host module only sets `PATH` and `ETABLI_SITE`, and uses only Environment Modules 3.2 commands.
 
-The image is built on another machine (any machine with Singularity and fakeroot; the machine does not need to see `/opt/softs`):
+## 2. Install an image
+
+**On the build machine.** Any Linux machine with Singularity or Apptainer, `--fakeroot` (or a `/etc/subuid` entry), and access to
+`snapshot.ubuntu.com` and Docker Hub. It does not need to see `/opt/softs`. Use the same code release as on the target machine.
 
 ```
-etabli --site laptop image build                # -> ./ubuntu-26.04-20260610-r1.sif, prints its sha256
+etabli --site laptop image build         # about 10 min -> ./ubuntu-26.04-20260610-r1.sif, and its sha256
 ```
 
-Copy the `.sif` to the target machine, check its sha256, then:
+**On the target machine**, after copying the `.sif` (scp, FTP gateway, ...) and checking its sha256:
 
 ```
 etabli image install ubuntu-26.04-20260610-r1.sif
 etabli image list
+etabli shell                              # quick check: a shell in the image; exit to leave
 ```
 
-## 3. Add a compiler and its libraries (tasks 2 and 3)
+`install` reads the label and the revision from the image itself. The file is copied: the `.sif` you gave can be deleted afterwards.
+
+## 3. Add a compiler and its libraries
 
 ```
-etabli catalogue                       # what can be installed
-etabli compiler add rocm 24.3.0        # compiler + ucx, openmpi, hdf5, netcdf-c, netcdf-fortran
-etabli compiler add intel 2026.1
-etabli compiler add nvhpc 26.9         # its MPI (HPC-X) comes with the SDK
-etabli libs install mkl/2026.0         # compiler-independent
+etabli catalogue                          # what can be installed, with which libraries
+etabli compiler add rocm 24.3.0           # compiler + ucx, openmpi, hdf5, netcdf-c, netcdf-fortran
+etabli compiler add intel 2026.1          # same libraries
+etabli compiler add nvhpc 26.9            # hdf5, netcdf-c, netcdf-fortran (MPI is HPC-X, in the SDK)
+etabli libs install mkl/2026.0            # independent of the compiler
 etabli status
 ```
 
-* Everything is downloaded first, into `<root>/sources`, and checked against the sha256 of the catalogue.
-* Each component is built inside the label's **current** image, then its modulefile is written, then a check step runs
-  (compiles and runs small programs). Only then is the component marked installed (`<prefix>/.etabli.json`, with the build log
-  next to it in `.etabli.log`) and made read-only.
-* Already installed components are skipped, so the same command can be run again after a failure.
-* `compiler add ... --no-libs` installs the compiler alone; `etabli libs install rocm/24.3.0` installs (or completes) its libraries;
-  `--only hdf5` restricts to one library and those it requires.
-* Build output goes to a log; `-v` also shows it on the terminal.
-* Only one install at a time per label (a lock); different labels can be installed in parallel.
+Long installs are best run under `nohup` or in `screen`/`tmux`. In batch, a failure stops the install and keeps the build
+directory for later (section 5).
 
-Times on a 64-core machine: UCX 5 min, OpenMPI ≈ 10 min, HDF5 ≈ 10 min, NetCDF ≈ 5 min, the compilers mostly the time to unpack them.
+What happens, for each component, in order:
 
-### New versions
+1. everything needed is **downloaded** first, into `<root>/sources`, and checked against the sha256 of the catalogue. A missing file
+   or a wrong checksum stops before hours of building;
+2. free space is checked;
+3. the recipe's steps run **inside the current image**, with `--cleanenv`: `extract`, `configure`, `build`, `install`;
+4. the **modulefile** is written;
+5. the `check` step loads the module and compiles and runs small C, Fortran and MPI programs;
+6. the component is **marked installed** (`<prefix>/.etabli.json`, with the build log in `<prefix>/.etabli.log`), made read-only,
+   and its build directory is removed.
 
-A new compiler or library version is a new section in `etc/catalogue.ini` (URL, sha256, libraries), plus a recipe when the build
-changes (`recipes/<name>.sh`). It comes with a new release of the code: install it under `code/<new tag>`, write its host module,
-and run `compiler add` with it. Installed components record the code release that built them.
+Useful variants:
 
-## 4. Upgrade the image (task 4)
+* Components already installed are skipped, so after a failure **run the same command again**.
+* `compiler add ... --no-libs` installs the compiler alone. `etabli libs install rocm/24.3.0` then installs (or completes) its libraries.
+* `libs install rocm/24.3.0 --only netcdf-fortran` builds only that library and those it requires.
+* `-v` shows the build output on the terminal as well. It always goes to the log.
+* One install at a time per label (a lock). Another admin's install is refused with a clear message; `etabli status` shows `building?`.
 
-Only additions are allowed: a new revision installs extra packages from the same apt snapshot, so compilers and libraries built on rN
-keep working on rN+1. On the build machine, add the packages to `image/packages.list` (or use `--add`), and build from the revision
-currently installed:
+The modulefiles form a hierarchy: users load a compiler, which makes its libraries visible. See `USER.md`.
+
+The `nvhpc` module wraps the SDK's own modulefile. It also makes CUDA 12.9 the default for the compilers, `nvcc` and the math libraries,
+because the V100 GPUs are not supported by CUDA 13, the SDK's newest.
+
+### Downloads without network access
+
+Copy the files named by `etabli catalogue` / `etc/catalogue.ini` (`file`, or the end of `url`) into `<root>/sources`. They are
+checked against their sha256 like downloads.
+
+### What the Intel installer adds
+
+The oneAPI installer is asked for the C/C++ and Fortran compilers only, but it also installs MKL, Intel MPI, IPP and TBB as dependencies
+in `compilers/intel/2026.1`. The `intel` module ignores them (the check step makes sure): MKL is the `mkl` module (the standalone
+installer), and MPI is `openmpi`.
+
+## 4. Upgrade the image
+
+Only **additions** are allowed. A new revision installs extra packages from the same apt snapshot, so everything built with rN keeps working with
+rN+1.
+
+On the build machine, add the packages at the end of `image/packages.list` (in a new code release, or with `--add pkg1,pkg2` for a
+test), and build from the revision installed on the target:
 
 ```
-etabli --site laptop image build --from ubuntu-26.04-20260610-r1.sif     # -> ...-r2.sif
+etabli --site laptop image build --from ubuntu-26.04-20260610-r1.sif    # -> ...-r2.sif
 ```
 
-On the target machine:
+If you no longer have `r1.sif`, copy `<root>/ubuntu-26.04-20260610/images/r1.sif` back from the target.
+
+On the target:
 
 ```
 etabli image upgrade ubuntu-26.04-20260610-r2.sif
+etabli image list                          # * marks the current revision
 ```
 
-`upgrade` refuses an image that is not current+1, was not built from the current image (sha256), or removes or changes any
-package. Running jobs keep the image they started with. `etabli image rollback ubuntu-26.04-20260610 r1` switches back.
+`upgrade` refuses an image whose label differs, whose revision is not current+1, that was not built from the current image (its parent sha256),
+or that removes or changes any installed package. It lists what is added.
 
-A new Ubuntu release or a newer snapshot is a **new label**: a new tree, where compilers and libraries are installed again.
+* Jobs already running keep the image they started with. New `etabli shell`/`exec` use the new one.
+* `etabli image rollback ubuntu-26.04-20260610 r1` makes r1 current again; `--revision r1` pins a revision for one command.
+* A newer Ubuntu release or snapshot is a **new label** (`image build` with a new `image/base.ini`), installed next to the old one:
+  then `compiler add` again for that label (`--label`).
 
 ## 5. When a build fails
 
-The driver prints the step that failed, the build directory, the log and its last lines. What happens next depends on
+The driver prints the step that failed, the build directory, the log, and the log's last lines. What happens next depends on
 `--on-failure` (or `[build] on_failure`):
 
 | value | |
 |---|---|
-| `ask` (default) | `shell` if the terminal is interactive, `abort` otherwise (batch jobs, `nohup`, pipes) |
+| `ask` (default) | `shell` if the terminal is interactive, `abort` otherwise (`nohup`, batch, pipes) |
 | `shell` | a shell in the same image, in this terminal |
-| `xterm` | the same shell in a new xterm (needs `DISPLAY`); etabli waits for it to close |
-| `abort` | stop; the build directory is kept |
+| `xterm` | the same shell in a new xterm (needs `DISPLAY`); etabli waits until it is closed |
+| `abort` | stop, and keep the build directory |
 
-The shell is the build's own environment: compiler and library modules loaded, `$SRC`, `$BUILD`, `$PREFIX`, `$NTHREAD`, in the
-source directory, with the prompt `[etabli debug hdf5/1.14.6 @ configure]`. The recipe's steps are functions:
-`etabli_configure`, `etabli_build`, `etabli_install`, `etabli_check` run exactly as the driver runs them; `etabli_log` reads the log.
+The shell is the build's own environment: the compiler and library modules are loaded, with `$SRC`, `$BUILD`, `$PREFIX` and `$NTHREAD` set, in the
+source directory, and with the prompt `[etabli debug hdf5/1.14.6 @ configure]`. In it:
 
-When the shell exits: **[r]**esume from the failed step (keeping what was changed), **[s]**tart the component again from a fresh
+* `etabli_configure`, `etabli_build`, `etabli_install`, `etabli_check` run a step **exactly as the driver does** (subshell,
+  `set -e -x`, in `$BUILD`);
+* `etabli_log` reads the log; `type step_configure` shows what the recipe does;
+* you can fix things by hand: edit a file in `$SRC`, run a command with other flags, and so on.
+
+After `exit`, etabli asks: **[r]**esume from the failed step (keeping your changes), **[s]**tart the component again from a fresh
 extraction, or **[a]**bort.
 
-After an abort, or a failure in batch:
+Later (after an abort, or a failure in batch):
 
 ```
-etabli status                                   # lists the failed build
-etabli debug rocm-24.3.0/hdf5/1.14.6            # the same shell, later (--xterm for a new window)
-etabli libs install rocm/24.3.0 --resume        # restart at the failed step, in the kept build directory
-etabli libs install rocm/24.3.0                 # or start that component again from scratch
+etabli status                                 # failed components and the step they stopped at
+etabli debug rocm-24.3.0/hdf5/1.14.6          # the same shell, now (--xterm: in a new window)
+etabli libs install rocm/24.3.0 --resume      # continue at the failed step, in the kept build directory
+etabli libs install rocm/24.3.0               # or rebuild that component from scratch
 ```
 
-A fix made by hand only counts once the recipe's own steps succeed; for a durable fix, change the recipe (in a new code release).
+`etabli debug` accepts any unambiguous end of the component name (`hdf5/1.14.6` if only one compiler failed on it).
 
-## 6. What users do
+* Build directories are in `[paths] tmp`, which is per admin on Belenos/Taranis. An admin only sees their own failed builds.
+* A fix made by hand only counts once the recipe's own steps succeed. To make it last, report it so that the recipe is changed in
+  the next release, or test a modified recipe without a release by copying `recipes/<name>.sh` elsewhere and setting
+  `recipe = /path/to/it.sh` in a copy of the catalogue named by `ETABLI_CATALOGUE=/path/to/catalogue.ini`.
 
-See `USER.md`: `module load etabli`, then `etabli shell` (interactive, with `module load rocm/24.3.0 openmpi hdf5 ...`), or
-`etabli exec <command>` in jobs (`srun --mpi=pmix ... etabli exec ./MASTERODB`).
+## 6. A new release of etabli
+
+New compiler or library versions come as new sections in `etc/catalogue.ini` (URL, sha256, libraries), with recipe changes if
+needed, in a new release:
+
+```
+git clone --branch v1.1 https://github.com/pmarguinaud/etabli /opt/softs/etabli/code/v1.1
+/opt/softs/etabli/code/v1.1/bin/etabli host-module        # writes modulefiles-host/etabli/<new version>
+module switch etabli etabli/<new version>
+etabli modules refresh                                    # modulefiles of installed components, as the new release writes them
+etabli compiler add nvhpc 26.11
+```
+
+Each installed component records the release that built it (`etabli status`). Older releases can be removed once their host module is
+no longer used.
+
+## 7. Troubleshooting
+
+| symptom | what to do |
+|---|---|
+| `[paths] root is not set` / wrong paths | `etabli config`: which site and files were used; `--site` or `ETABLI_SITE` |
+| `label ... is locked by another etabli process` | another install runs in that label (`etabli status`); wait. A lock is released when its process ends, even killed |
+| `the catalogue has no sha256` / sha256 mismatch | the file in `<root>/sources` differs from the catalogue: delete it to download again, or check the vendor's checksum |
+| download fails | `[build] proxy`; or put the file in `<root>/sources` by hand |
+| `needs about N GB` | free space in `[paths] tmp` or `[paths] root` |
+| a component shows `partial` | an install was interrupted: the next install removes and rebuilds it |
+| programs fail with `GLIBC_...` errors in the container | a host `LD_PRELOAD` reached the container: list the variable in `[run] unset_env` |
+| `module: command not found` in a script under `etabli exec` | the script is not run by bash (`sh script`): use `bash script` or a `#!/bin/bash` line |
+| removing a component | not a command yet: `chmod -R u+w <prefix> && rm -rf <prefix>`, and remove its modulefile |
+
+Every runtime command can be printed: `etabli exec --print true`. The build log of an installed component is `<prefix>/.etabli.log`.
+
+## 8. Command reference
+
+```
+etabli [--site SITE] config
+etabli [--site SITE] image build [--from PARENT.sif] [--add PKG,...] [-o PATH] [--dry-run]
+etabli image install IMAGE.sif | upgrade IMAGE.sif | list | rollback LABEL rN
+etabli catalogue
+etabli compiler add NAME VERSION [--no-libs] [--label L] [--on-failure M] [--resume] [-v]
+etabli libs install NAME/VERSION... [--only LIB,...] [--label L] [--on-failure M] [--resume] [-v]
+etabli status [--label L]
+etabli debug COMPONENT [--label L] [--xterm]
+etabli modules refresh [--label L]
+etabli host-module [-o PATH] [--print]
+etabli shell | exec [--label L] [--revision rN] [--bind SRC[:DEST[:ro]]]... [--print] ...
+```
+
+`etabli <command> --help` describes each option.

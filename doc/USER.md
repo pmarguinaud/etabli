@@ -1,52 +1,130 @@
 # etabli: user's guide
 
-The compilers and libraries are installed for, and run inside, a container image. `etabli` starts the image for you.
+The compilers (NVHPC, ROCm, Intel) and their libraries are installed for, and run inside, a container image: a fixed Ubuntu system,
+the same on every machine. You never call Singularity yourself: `etabli` starts the image with the right directories and options.
 
 ```
 module load etabli
-etabli shell                      # interactive shell in the image
-etabli exec <command> [args...]   # one command in the image (scripts, jobs)
+etabli shell                         # an interactive shell in the image
+etabli exec <command> [args...]      # one command in the image (scripts, jobs)
 ```
 
-## Interactive work
+## 1. Interactive work
 
 ```
 $ etabli shell
 [etabli ubuntu-26.04-20260610 r2] ~$ module avail
-[etabli ubuntu-26.04-20260610 r2] ~$ module load rocm/24.3.0 openmpi hdf5 netcdf-c netcdf-fortran mkl
-[etabli ubuntu-26.04-20260610 r2] ~$ amdflang ...
+[etabli ubuntu-26.04-20260610 r2] ~$ module load rocm/24.3.0 openmpi hdf5 netcdf-c netcdf-fortran
+[etabli ubuntu-26.04-20260610 r2] ~$ mpifort -o prog prog.F90 $(nf-config --fflags) $(nf-config --flibs) $ETABLI_LDFLAGS
+[etabli ubuntu-26.04-20260610 r2] ~$ exit
 ```
 
-Compilers are in the first level of modules; once one is loaded, its libraries appear (`module avail` again):
+The prompt shows the image: its label and revision.
 
-| compiler | MPI | libraries |
+### Modules
+
+The modules form a hierarchy. At first only compilers and compiler-independent libraries are visible. Loading a compiler makes its
+libraries visible (run `module avail` again):
+
+| compiler | MPI | other libraries |
 |---|---|---|
-| `nvhpc/26.9` | HPC-X, in the SDK (the `nvhpc` module) | `hdf5`, `netcdf-c`, `netcdf-fortran` |
-| `rocm/24.3.0` | `openmpi/5.0.7` (+ `ucx`) | `hdf5`, `netcdf-c`, `netcdf-fortran` |
-| `intel/2026.1` | `openmpi/5.0.7` (+ `ucx`) | `hdf5`, `netcdf-c`, `netcdf-fortran` |
+| `nvhpc/26.9` | HPC-X, part of the `nvhpc` module | `hdf5/1.14.6`, `netcdf-c/4.9.3`, `netcdf-fortran/4.6.2` |
+| `rocm/24.3.0` | `openmpi/5.0.7` (loads `ucx`) | same |
+| `intel/2026.1` | `openmpi/5.0.7` (loads `ucx`) | same |
+| any | | `mkl/2026.0` |
 
-`mkl/2026.0` goes with any compiler. NVHPC uses CUDA 12.9 by default (`NVHPC_DEFAULT_CUDA`): the V100 GPUs (`cc70`) are not
-supported by CUDA 13.
+* Library modules load what they need: `module load netcdf-fortran` also loads `netcdf-c` and `hdf5`.
+* Compilers conflict with each other: `module purge` before switching.
+* Each library module sets `<NAME>_ROOT` (e.g. `HDF5_ROOT`, `NETCDF_C_ROOT`), `PATH`, `LD_LIBRARY_PATH`, `PKG_CONFIG_PATH` and
+  `CMAKE_PREFIX_PATH`, so CMake's `find_package`, `pkg-config`, `nc-config`/`nf-config` and `h5fc` find them.
+* Compiler modules set `CC`, `CXX`, `FC`.
+* `ETABLI_LDFLAGS` collects `-Wl,-rpath,<dir>` for every loaded module: add it to your link flags so that your programs run
+  without the modules (section 2).
 
-Inside the image you have your home directory, the current directory, `/scratch` and the install tree (read-only). The host's
-`~/.bashrc` is not read (it is written for the host system); put settings for etabli shells in `~/.etabli/bashrc`.
-Other directories: `etabli shell --bind /some/dir` or `export ETABLI_BINDS=/dir1,/dir2:/mnt:ro`.
+### GPUs (NVHPC)
 
-The libraries are linked with rpaths, so programs run without the modules loaded, but they must run **inside the image**.
-
-## Jobs
-
-`etabli exec` runs one command in the image; every `bash` it starts already has the `module` command:
+The GPUs on Belenos and Taranis are V100s (`cc70`). CUDA 13 no longer supports them, so the `nvhpc` module makes CUDA 12.9 the
+default (`NVHPC_DEFAULT_CUDA=12.9`), and its `nvcc`, `CUDA_HOME` and math libraries (cuBLAS, cuFFT...) are those of CUDA 12.9:
 
 ```
-#SBATCH ...
+nvfortran -acc -gpu=cc70 ...          # = -gpu=cc70,cuda12.9
+```
+
+On a GPU node, `etabli` detects the GPUs and makes them visible in the image.
+
+### Files
+
+Inside the image you see:
+
+* your home directory, the current directory, and `/scratch`;
+* the install tree (read-only);
+* any other directory you ask for: `etabli shell --bind /some/dir` (repeatable; `SRC:DEST` or `SRC:DEST:ro` also work), or
+  `export ETABLI_BINDS=/dir1,/dir2:/mnt/dir2:ro` (also used by `etabli exec`, and so by jobs).
+
+Everything else on the host (its `/usr`, its modules, its compilers) is **not** visible: the image has its own system.
+
+### Personal settings
+
+`etabli shell` does not read your `~/.bashrc`, which is written for the host system. It reads **`~/.etabli/bashrc`** instead, for
+aliases, the editing mode, modules to load every time, and so on:
+
+```
+# ~/.etabli/bashrc
+set -o vi
+module load nvhpc/26.9 hdf5 netcdf-fortran
+```
+
+## 2. Scripts and jobs
+
+`etabli exec` runs one command in the image. Every `bash` it starts already has the `module` command and the modules of the image, so
+scripts work as they do in `etabli shell`:
+
+```
+etabli exec make -j 16
+etabli exec bash build.sh                    # build.sh can call module load ...
+etabli exec bash -c 'module load intel/2026.1 openmpi; mpifort -o hello hello.f90'
+```
+
+Programs built in the image must also **run in the image**. To run them without loading the modules first, link them with
+`$ETABLI_LDFLAGS` (rpaths to the libraries of the loaded modules, including the compiler's runtime). Otherwise, load the modules
+in the job:
+
+```
+srun --mpi=pmix etabli exec bash -c 'module load intel/2026.1 openmpi netcdf-fortran; ./prog'
+```
+
+The installed libraries themselves have rpaths to the libraries they depend on (netcdf-fortran → netcdf-c → hdf5), and the MPI compiler
+wrappers add the MPI library's rpath. Your program only needs `$ETABLI_LDFLAGS` for the rest.
+
+A typical job:
+
+```
+#!/bin/bash
+#SBATCH --nodes=8 --ntasks-per-node=16 --time=01:00:00
 srun --mpi=pmix etabli exec ./MASTERODB
-srun --mpi=pmix etabli exec bash -c 'module load rocm/24.3.0 openmpi; ./a.out'
 ```
 
-GPU nodes are detected (`/dev/nvidia0`), and the GPUs are then visible in the image.
+* `srun --mpi=pmix` starts each rank in the image. With OpenMPI (ROCm, Intel) or HPC-X (NVHPC), the ranks use InfiniBand through UCX.
+* `ETABLI_BINDS` set in the job script reaches every rank (Slurm passes the environment by default).
+* GPU partition: GPUs are detected on each node; nothing to add.
+* With **mpiauto**: set `container-exec` to `etabli exec` (example in `mpiauto.etabli.conf`, next to this file).
 
-With mpiauto, set `container-exec` to `etabli exec` (example: `doc/mpiauto.etabli.conf`).
+### Which image
 
-`etabli exec --print <command>` shows the container command it runs. `--label` and `--revision rN` select another installed image
-than the current one (`etabli image list`).
+`etabli shell` and `etabli exec` use the **current** revision of the image. The administrators may upgrade it, but only by **adding**
+packages, so your binaries keep working. A job uses the image that was current when it started.
+
+* `etabli image list` shows the installed labels and revisions;
+* `--revision r1` uses another revision, and `--label LABEL` another label (also `ETABLI_LABEL=...`, e.g. in a job);
+* `etabli exec --print <command>` shows the full container command, to report a problem or to run it by hand.
+
+## 3. Questions
+
+| question | answer |
+|---|---|
+| `module: command not found` in a script | the script runs with `sh`: use `bash script.sh` or a `#!/bin/bash` line |
+| a host directory is missing in the image | `--bind DIR` or `ETABLI_BINDS=DIR` |
+| `error while loading shared libraries` under `etabli exec` | link with `$ETABLI_LDFLAGS`, or `module load` before running |
+| `error while loading shared libraries` outside `etabli exec` | binaries built in the image only run in the image |
+| my host aliases and settings are gone | put them in `~/.etabli/bashrc` |
+| a library or a version is missing | ask the administrators: new versions are added through the etabli catalogue |

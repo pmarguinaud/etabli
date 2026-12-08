@@ -81,6 +81,12 @@ def _cmd_catalogue(cfg, a):
         print('%-16s %-10s %-13s %s%s' % (n, v, what, extra, '' if e.sha256 else '  [no sha256]'))
 
 
+def _cmd_modules_refresh(cfg, a):
+    from . import modules
+    from .catalogue import Catalogue
+    modules.refresh(cfg, Catalogue(), a.label)
+
+
 def _cmd_host_module(cfg, a):
     from . import modules
     if a.print_:
@@ -178,6 +184,12 @@ def parser():
     s.add_argument('--xterm', action='store_true', help='in a new xterm')
     s.set_defaults(func=_cmd_debug)
 
+    mod = sub.add_parser('modules', help='modulefiles inside the image')
+    msub = mod.add_subparsers(dest='modules_command', metavar='action')
+    s = msub.add_parser('refresh', help='rewrite the modulefiles of the installed components (after a code upgrade)')
+    s.add_argument('--label')
+    s.set_defaults(func=_cmd_modules_refresh)
+
     s = sub.add_parser('host-module', help='write the host modulefile that puts this etabli in PATH')
     s.add_argument('--output', '-o', metavar='PATH',
                    help='default: <root>/modulefiles-host/etabli/<version>')
@@ -200,7 +212,7 @@ def main(argv=None):
     p = parser()
     a = p.parse_args(argv)
     if not getattr(a, 'func', None):
-        if a.command in ('image', 'compiler', 'libs'):
+        if a.command in ('image', 'compiler', 'libs', 'modules'):
             p.parse_args([a.command, '--help'])
         p.print_help()
         return 2

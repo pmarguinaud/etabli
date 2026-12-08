@@ -237,7 +237,8 @@ class TestModules(TmpDir):
         modules.write(cat, lab, nv)
         text = read_text(modules.path(lab, nv))
         self.assertIn('conflict intel nvhpc rocm', text)
-        self.assertIn('setenv NVHPC_DEFAULT_CUDA 12.9', text)
+        self.assertRegex(text, r'setenv +NVHPC_DEFAULT_CUDA 12.9')
+        self.assertIn('math_libs/12.9/lib64', text)
         self.assertIn('module use %s/modulefiles/nvhpc-26.9' % lab.dir, text)
         nc = cat.libs_of(nv)[1]
         os.makedirs(os.path.join(lab.dir, nc.id, 'lib', 'pkgconfig'))
@@ -248,6 +249,7 @@ class TestModules(TmpDir):
         self.assertIn('setenv NETCDF_C_ROOT $prefix', text)
         self.assertIn('prepend-path PKG_CONFIG_PATH $prefix/lib/pkgconfig', text)
         self.assertNotIn('lib64', text)
+        self.assertIn('ETABLI_LDFLAGS -Wl,-rpath,$prefix/lib', text)
         self.assertIn('prepend-path PATH', modules.host_text(cfg))
 
 
