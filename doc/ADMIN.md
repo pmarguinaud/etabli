@@ -164,8 +164,9 @@ Useful variants:
 
 The modulefiles form a hierarchy: users load a compiler, which makes its libraries visible. See `USER.md`.
 
-The `nvhpc` module wraps the SDK's own modulefile. It also makes CUDA 12.9 the default for the compilers, `nvcc` and the math libraries,
-because the V100 GPUs are not supported by CUDA 13, the SDK's newest.
+The `nvhpc` module wraps the SDK's `nvhpc-hpcx-cuda12` modulefile (catalogue key `sdk_module`), with CUDA 12.9 as the default for the
+compilers and `nvcc`: the V100 GPUs are not supported by CUDA 13, the SDK's newest. MPI, NCCL, NVSHMEM and the math libraries are
+then their CUDA 12 builds.
 
 ### Downloads without network access
 
