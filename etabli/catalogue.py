@@ -107,8 +107,9 @@ class Entry(object):
         self.pinned = pinned              # False: made from the url template of [name]
         self.values = dict(values)
         self.kind = self.values.get('kind', '')
-        if self.kind not in ('compiler', 'lib'):
-            die('catalogue: [%s] kind must be compiler or lib' % section)
+        # tool: used by etabli itself (Environment Modules for native labels), not a component of a label
+        if self.kind not in ('compiler', 'lib', 'tool'):
+            die('catalogue: [%s] kind must be compiler, lib or tool' % section)
         self.scope = self.values.get('scope', 'compiler')
         if self.kind == 'lib' and self.scope not in ('core', 'compiler'):
             die('catalogue: [%s] scope must be core or compiler' % section)

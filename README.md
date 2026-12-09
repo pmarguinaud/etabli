@@ -1,10 +1,11 @@
 # etabli
 
-*établi*: a workbench. Containerised compiler and library stacks for HPC machines.
+*établi*: a workbench. Compiler and library stacks for HPC machines, in container images or on the host.
 
 `etabli` installs container images, compilers (NVHPC, ROCm, Intel oneAPI) and the libraries
 that go with them (UCX, OpenMPI, HDF5, NetCDF, MKL) in a tree configured per machine.
 Users run their builds and jobs inside the image with `etabli shell` and `etabli exec`.
+Where the host system is recent enough, the same stacks can be built and used without a container (`etabli native init`).
 
 Status: in development, rehearsed on a test machine. Guides: [doc/ADMIN.md](doc/ADMIN.md) (installing),
 [doc/USER.md](doc/USER.md) (using), [doc/design.md](doc/design.md) (design and decisions).
@@ -12,7 +13,9 @@ Status: in development, rehearsed on a test machine. Guides: [doc/ADMIN.md](doc/
 ## Requirements
 
 * Python 3.6 or newer (standard library only);
-* Singularity CE or Apptainer; `--fakeroot` only on the machine that builds images.
+* Singularity CE or Apptainer; `--fakeroot` only on the machine that builds images;
+* or, for native labels (no container): the host's compilers and build tools, and Lmod or Environment Modules >= 4
+  (else etabli builds Environment Modules).
 
 ## Quick start
 

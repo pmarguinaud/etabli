@@ -1,5 +1,6 @@
-# Run-control file of the shell opened on a failed build (bash, inside the image).
+# Run-control file of the shell opened on a failed build (bash, inside the image, or on the host).
 # ETABLI_BUILD: the build directory; ETABLI_DEBUG_STEP: the step that failed.
+# The environment is the build's: clean, not the user's (no ~/.bashrc, also on the host).
 
 [ -f /etc/bash.bashrc ] && source /etc/bash.bashrc
 [ -f "$HOME/.etabli/bashrc" ] && source "$HOME/.etabli/bashrc"

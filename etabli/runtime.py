@@ -17,11 +17,12 @@ class Singularity(object):
         self.cfg = cfg
         self.unset_env = cfg.getlist('run', 'unset_env')
 
-    def host_env(self, extra=None, container=None):
+    def host_env(self, extra=None, container=None, clean=False):
         """Environment for the runtime process.
 
         extra: variables for the runtime process itself;
-        container: variables to set inside the container.
+        container: variables to set inside the container;
+        clean: only those reach the container (done here by exec_argv's cleanenv).
         """
         env = dict(os.environ)
         for v in self.unset_env:
@@ -86,7 +87,42 @@ class Apptainer(Singularity):
     tmp_variable = 'APPTAINER_TMPDIR'
 
 
+class Native(object):
+    """No container: the commands run on the host, for the labels made by `etabli native init`."""
+
+    command = None
+    env_prefix = ''
+    # the variables of the host kept in a clean environment (builds): enough to find the system's tools
+    CLEAN_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+
+    def host_env(self, extra=None, container=None, clean=False):
+        if clean:
+            env = {'PATH': self.CLEAN_PATH}
+            for v in ('HOME', 'USER', 'LOGNAME', 'TERM', 'DISPLAY', 'XAUTHORITY'):
+                if v in os.environ:
+                    env[v] = os.environ[v]
+        else:
+            env = dict(os.environ)
+        env.update(extra or {})
+        env.update(container or {})
+        return env
+
+    def exec_argv(self, image, argv, binds=(), pwd=None, gpu=False, shell=False, cleanenv=False):
+        # binds and GPUs: the host's own; cleanenv: see host_env
+        if pwd:
+            return ['/bin/sh', '-c', 'cd "$0" && exec "$@"', pwd] + list(argv)
+        return list(argv)
+
+
 RUNTIMES = {'singularity': Singularity, 'apptainer': Apptainer}
+
+
+def for_label(cfg, lab):
+    """The runtime of a label: none for a native label, else the site's."""
+    return Native(cfg) if lab.native else get(cfg)
 
 
 def get(cfg):

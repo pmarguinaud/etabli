@@ -43,7 +43,8 @@ def make_label(distro, release, snapshot):
 
 
 def rev_name(revision):
-    return 'r%d' % revision
+    """r1, r2, ...; None (a native label: no image) is 'native'."""
+    return 'native' if revision is None else 'r%d' % revision
 
 
 def parse_rev(name):
@@ -223,6 +224,21 @@ class Label(object):
         self.dir = os.path.join(cfg.root(), name)
         self.images = os.path.join(self.dir, 'images')
         self.current_link = os.path.join(self.images, 'current')
+        # a native label (etabli native init) builds and runs on the host system, without an image
+        self.native_file = os.path.join(self.dir, 'native.json')
+
+    @property
+    def native(self):
+        return os.path.isfile(self.native_file)
+
+    def native_info(self):
+        return json.loads(read_text(self.native_file)) if self.native else {}
+
+    def modules_init(self):
+        """The bash init script of the module command used with this label."""
+        if self.native:
+            return self.native_info()['modules']['init']
+        return '/usr/share/modules/init/bash'
 
     def lock(self):
         return Lock(os.path.join(self.dir, '.lock'), 'label %s' % self.name)
@@ -260,7 +276,8 @@ def labels_installed(cfg):
     root = cfg.root()
     if not os.path.isdir(root):
         return []
-    return sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d, 'images')))
+    return sorted(d for d in os.listdir(root)
+                  if os.path.isdir(os.path.join(root, d, 'images')) or os.path.isfile(os.path.join(root, d, 'native.json')))
 
 
 def _copy_in(rt, cfg, lab, image, labels, revision):
@@ -368,6 +385,9 @@ def list_images(cfg):
         return
     for name in names:
         lab = Label(cfg, name)
+        if lab.native:
+            print('%s  (native: no image)' % name)
+            continue
         cur = lab.current()
         print(name)
         for r in lab.revisions():

@@ -82,9 +82,14 @@ def _cmd_catalogue(cfg, a):
         rows.append((d.get('kind', ''), d.get('scope', 'compiler'), n, '*', d.get('libs', '').split(),
                      d.get('requires', '').split(), '  [any version: %s]' % (d.get('url') or d['index'].rstrip('/') + '/' + d['pattern'])))
     for kind, scope, n, v, libs, requires, note in sorted(rows, key=lambda r: (r[0] != 'compiler', r[2], r[3])):
-        what = kind if kind == 'compiler' else '%s lib' % scope
+        what = kind if kind in ('compiler', 'tool') else '%s lib' % scope
         extra = ('libs: ' + ' '.join(libs)) if libs else (('requires: ' + ' '.join(requires)) if requires else '')
         print('%-16s %-10s %-13s %s%s' % (n, v, what, extra, note))
+
+
+def _cmd_native_init(cfg, a):
+    from . import native
+    native.init(cfg, a.label, a.modules, a.force)
 
 
 def _cmd_modules_refresh(cfg, a):
@@ -103,7 +108,7 @@ def _cmd_host_module(cfg, a):
 
 
 def _build_options(p):
-    p.add_argument('--label', help='image label (default: [run] label, or the only one installed)')
+    p.add_argument('--label', help='label (default: ETABLI_LABEL, [run] label, or the only one installed)')
     p.add_argument('--on-failure', choices=('ask', 'shell', 'xterm', 'abort'),
                    help='when a build step fails (default: [build] on_failure, normally ask: '
                         'a shell if the terminal is interactive, else abort)')
@@ -113,7 +118,7 @@ def _build_options(p):
 
 
 def _run_options(p):
-    p.add_argument('--label', help='image label (default: [run] label, or the only one installed)')
+    p.add_argument('--label', help='label (default: ETABLI_LABEL, [run] label, or the only one installed)')
     p.add_argument('--revision', metavar='rN', help='image revision (default: current)')
     p.add_argument('--bind', action='append', metavar='SRC[:DEST[:ro]]',
                    help='extra directory to bind (repeatable); see also ETABLI_BINDS')
@@ -123,7 +128,7 @@ def _run_options(p):
 
 def parser():
     p = argparse.ArgumentParser(prog='etabli',
-                                description='Containerised compiler and library stacks.')
+                                description='Compiler and library stacks, in container images or on the host.')
     p.add_argument('--site', help='site configuration (default: ETABLI_SITE, or from the host name)')
     p.add_argument('--version', action='version', version='etabli ' + __version__)
     sub = p.add_subparsers(dest='command', metavar='command')
@@ -158,6 +163,17 @@ def parser():
     s.add_argument('label')
     s.add_argument('revision', metavar='rN')
     s.set_defaults(func=_cmd_image_rollback)
+
+    nat = sub.add_parser('native', help='labels without a container: build and run on the host system')
+    nsub = nat.add_subparsers(dest='native_command', metavar='action')
+    s = nsub.add_parser('init', help='create a native label for this host (no image needed)')
+    s.add_argument('--label', help='its name (default: <ID>-<VERSION_ID>-native, from /etc/os-release)')
+    s.add_argument('--modules', default='auto', metavar='auto|own|INIT',
+                   help='module command for its modulefiles: auto (default: the host\'s if it is Lmod or Environment '
+                        'Modules >= 4, else own), own (Environment Modules built by etabli into the label), or the '
+                        'bash init script of a module command')
+    s.add_argument('--force', action='store_true', help='rewrite native.json of an existing native label')
+    s.set_defaults(func=_cmd_native_init)
 
     s = sub.add_parser('catalogue', help='list the components etabli knows how to install')
     s.set_defaults(func=_cmd_catalogue)
@@ -218,7 +234,7 @@ def main(argv=None):
     p = parser()
     a = p.parse_args(argv)
     if not getattr(a, 'func', None):
-        if a.command in ('image', 'compiler', 'libs', 'modules'):
+        if a.command in ('image', 'compiler', 'libs', 'modules', 'native'):
             p.parse_args([a.command, '--help'])
         p.print_help()
         return 2

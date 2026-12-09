@@ -1,4 +1,4 @@
-"""shell and exec: run in an installed image, with the site's binds."""
+"""shell and exec: run in an installed image, with the site's binds, or on the host for a native label."""
 
 import os
 import sys
@@ -8,7 +8,7 @@ from .util import CODE_DIR, die, is_under, quote
 
 
 def select(cfg, label=None, revision=None):
-    """Return (Label, revision number, image path)."""
+    """Return (Label, revision number, image path); (Label, None, None) for a native label."""
     if not label:
         label = os.environ.get('ETABLI_LABEL') or cfg.get('run', 'label', '')
     if not label:
@@ -16,10 +16,14 @@ def select(cfg, label=None, revision=None):
         if len(names) == 1:
             label = names[0]
         elif not names:
-            die('no image installed in %s' % cfg.root())
+            die('no label installed in %s: etabli image install, or etabli native init' % cfg.root())
         else:
             die('several labels installed (%s): choose one with --label' % ', '.join(names))
     lab = image.Label(cfg, label)
+    if lab.native:
+        if revision:
+            die('%s is a native label: it has no revisions' % label)
+        return lab, None, None
     if revision:
         rev = image.parse_rev(revision)
     else:
@@ -84,20 +88,28 @@ def gpu_wanted(cfg):
 
 
 def _launch(cfg, argv, label, revision, extra_binds, print_only):
-    rt = runtime.get(cfg)
     lab, rev, path = select(cfg, label, revision)
+    rt = runtime.for_label(cfg, lab)
     container_env = {
         'ETABLI_ROOT': cfg.root(),
         'ETABLI_LABEL': lab.name,
         'ETABLI_REVISION': image.rev_name(rev),
-        'ETABLI_IMAGE': path,
+        'ETABLI_IMAGE': path or '',
+        'ETABLI_NATIVE': '1' if lab.native else '',
+        'ETABLI_MODULES_OWN': '1' if lab.native and lab.native_info()['modules']['kind'] == 'etabli' else '',
         'ETABLI_CODE': CODE_DIR,
         'ETABLI_MODULEPATH': os.path.join(lab.dir, 'modulefiles', 'core'),
+        'ETABLI_MODULES_INIT': lab.modules_init(),
         # every bash in the container gets the module command and the label's modules
         'BASH_ENV': os.path.join(CODE_DIR, 'etabli', 'data', 'bash_env.sh'),
     }
-    cmd = rt.exec_argv(path, argv, binds=binds(cfg, extra_binds), pwd=os.getcwd(),
-                       gpu=gpu_wanted(cfg))
+    if lab.native:
+        if extra_binds:
+            die('--bind: %s is a native label, there is nothing to bind' % lab.name)
+        cmd = rt.exec_argv(None, argv)
+    else:
+        cmd = rt.exec_argv(path, argv, binds=binds(cfg, extra_binds), pwd=os.getcwd(),
+                           gpu=gpu_wanted(cfg))
     if print_only:
         print(' '.join('%s%s=%s' % (rt.env_prefix, k, quote([v]))
                        for k, v in sorted(container_env.items())) + ' \\\n  ' + quote(cmd))

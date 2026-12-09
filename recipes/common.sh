@@ -67,6 +67,20 @@ end program
 EOF90
 }
 
+# On a native label: pin the clang-based drivers (icx, amdclang) to the host's gcc, the one UCX and the core libraries
+# are built with. By themselves they take the newest /usr/lib/gcc/<triple>/<N>, which may have no C++ headers (e.g. a
+# gcc 14 runtime next to a full gcc 13). Arguments: the drivers' configuration files.
+etabli_pin_gcc ()
+{
+  [ -n "$ETABLI_GCC_INSTALL_DIR" ] || return 0
+  local f
+  for f in "$@"
+  do
+    chmod u+w "$f" 2> /dev/null || true
+    printf '\n--gcc-install-dir=%s\n' "$ETABLI_GCC_INSTALL_DIR" >> "$f"
+  done
+}
+
 # Intel's runtime libraries (libimf, libsvml, libifcoremt...) are not found at run time without an rpath
 etabli_compiler_ldflags ()
 {

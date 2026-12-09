@@ -1,17 +1,27 @@
-# Sourced by every bash started by `etabli exec` and `etabli shell` (BASH_ENV), inside the image:
-# the image's module command, with the modules of the label.
+# Sourced by every bash started by `etabli exec` and `etabli shell` (BASH_ENV):
+# the module command of the label, with the modules of the label.
 
-# The host's module command and variables (e.g. Environment Modules 3.2 on Belenos) mean nothing here
-unset -f module ml 2> /dev/null
-unset LOADEDMODULES _LMFILES_ MODULEPATH MODULESHOME
-
-if [ -f /usr/share/modules/init/bash ]
+if [ -n "$ETABLI_NATIVE" ] && [ -z "$ETABLI_MODULES_OWN" ]
 then
-  source /usr/share/modules/init/bash
-  if [ -n "$ETABLI_MODULEPATH" ] && [ -d "$ETABLI_MODULEPATH" ]
+  # On the host, with its module command (Lmod, Environment Modules >= 4): keep it and its modules
+  if ! declare -F module > /dev/null && [ -f "$ETABLI_MODULES_INIT" ]
   then
-    module use "$ETABLI_MODULEPATH"
+    source "$ETABLI_MODULES_INIT"
   fi
+else
+  # In the image, or on a host whose module command etabli does not use (none, or Environment Modules 3.2):
+  # the module command of the label replaces the host's
+  unset -f module ml 2> /dev/null
+  unset LOADEDMODULES _LMFILES_ MODULEPATH MODULESHOME
+  if [ -f "$ETABLI_MODULES_INIT" ]
+  then
+    source "$ETABLI_MODULES_INIT"
+  fi
+fi
+
+if declare -F module > /dev/null && [ -n "$ETABLI_MODULEPATH" ] && [ -d "$ETABLI_MODULEPATH" ]
+then
+  module use "$ETABLI_MODULEPATH"
 fi
 
 # only the first bash: its children inherit the module environment

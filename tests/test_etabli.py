@@ -12,7 +12,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from etabli import catalogue, config, image, install, modules, run, runtime  # noqa: E402
+from etabli import catalogue, config, image, install, modules, native, run, runtime  # noqa: E402
 from etabli.util import Die, is_under, read_text  # noqa: E402
 
 
@@ -198,7 +198,8 @@ class TestCatalogue(unittest.TestCase):
 
     def test_parse(self):
         for e in self.cat.entries.values():
-            self.assertTrue(os.path.isfile(e.recipe), e.recipe)
+            if e.kind != 'tool':
+                self.assertTrue(os.path.isfile(e.recipe), e.recipe)
 
     def test_libs_order(self):
         rocm = self.cat.compiler('rocm', '24.3.0')
@@ -395,6 +396,131 @@ class TestModules(TmpDir):
         self.assertIn('ETABLI_LDFLAGS -Wl,-rpath,$prefix/lib', text)
         self.assertIn('prepend-path PATH', modules.host_text(cfg))
 
+
+
+class TestNative(TmpDir):
+
+    def fake_modules(self, version):
+        """A bash init script defining a module command that reports this version."""
+        return self.write_file('init-%s.sh' % version,
+                               'module () { [ "$1" = --version ] && echo "Modules Release %s (2026-01-01)" >&2; '
+                               'return 0; }\n' % version)
+
+    def write_file(self, name, text):
+        path = os.path.join(self.tmp, name)
+        with open(path, 'w') as f:
+            f.write(text)
+        return path
+
+    def test_module_version(self):
+        self.assertEqual(native.module_version(self.fake_modules('5.7.0')), ('envmodules', '5.7.0'))
+        lmod = self.write_file('lmod.sh', 'module () { echo "Modules based on Lua: Version 8.7.53  2024-10-12" >&2; }\n')
+        self.assertEqual(native.module_version(lmod), ('lmod', '8.7.53'))
+        self.assertIsNone(native.module_version(self.write_file('none.sh', 'true\n')))
+        self.assertTrue(native.usable('envmodules', '4.5.2'))
+        self.assertTrue(native.usable('lmod', '8.7'))
+        self.assertFalse(native.usable('envmodules', '3.2.10'))
+
+    def test_init_and_use(self):
+        cfg = self.cfg('[paths]\nroot = %s/root\ntmp = %s/tmp\n' % (self.tmp, self.tmp))
+        with self.assertRaises(Die):
+            native.init(cfg, 'old-native', self.fake_modules('3.2.10'))     # Environment Modules 3.2: refused
+        init = self.fake_modules('5.7.0')
+        native.init(cfg, 'test-native', init)
+        lab = image.Label(cfg, 'test-native')
+        self.assertTrue(lab.native)
+        self.assertEqual(lab.native_info()['modules'], {'kind': 'envmodules', 'init': os.path.realpath(init),
+                                                        'version': '5.7.0'})
+        self.assertEqual(lab.modules_init(), os.path.realpath(init))
+        self.assertIn('test-native', image.labels_installed(cfg))
+        l2, rev, img = run.select(cfg, 'test-native')
+        self.assertEqual((l2.name, rev, img), ('test-native', None, None))
+        with self.assertRaises(Die):
+            run.select(cfg, 'test-native', 'r1')
+        rt = runtime.for_label(cfg, lab)
+        self.assertIsInstance(rt, runtime.Native)
+        self.assertEqual(rt.exec_argv(None, ['make', 'install'], binds=['/x'], pwd='/b', cleanenv=True),
+                         ['/bin/sh', '-c', 'cd "$0" && exec "$@"', '/b', 'make', 'install'])
+        os.environ['ETABLI_TEST_LEAK'] = 'x'
+        env = rt.host_env(container={'A': '1'}, clean=True)
+        self.assertNotIn('ETABLI_TEST_LEAK', env)
+        self.assertEqual(env['A'], '1')
+        self.assertEqual(env['PATH'], runtime.Native.CLEAN_PATH)
+        self.assertEqual(rt.host_env(clean=False)['ETABLI_TEST_LEAK'], 'x')
+        # the build environment sources the label's module command
+        cat = catalogue.Catalogue(cfg)
+        b = install.Build(cfg, cat, lab, cat.core_lib('ucx', '1.17.0'), None, None)
+        text = b.env_script('/t.tgz')
+        self.assertIn('export ETABLI_MODULES_INIT=%s\n' % os.path.realpath(init), text)
+        self.assertIn('export ETABLI_NATIVE=1\n', text)
+        self.assertIn('source "$ETABLI_MODULES_INIT"', text)
+        self.assertEqual(b.argv(['true'])[:2], ['/bin/sh', '-c'])
+        b.prepare('/t.tgz')
+        info = json.loads(read_text(os.path.join(b.meta, 'info.json')))
+        self.assertEqual((info['revision'], info['image']), ('native', None))
+        # an existing native label is kept; an image label cannot become native
+        native.init(cfg, 'test-native', self.fake_modules('5.6.0'))
+        self.assertEqual(lab.native_info()['modules']['version'], '5.7.0')
+        os.makedirs(os.path.join(cfg.root(), 'img', 'images'))
+        with self.assertRaises(Die):
+            native.init(cfg, 'img', init)
+
+    def test_native_modulefiles(self):
+        vars_sh = self.write_file('vars.sh', 'export PATH=/opt/x/bin:$PATH\nexport LD_LIBRARY_PATH=/opt/x/lib\n'
+                                             'export CMPLR_ROOT="/opt/x y"\nunset HOME\n')
+        t = 'set prefix %s\nsource-sh bash $prefix/vars.sh\nprereq ucx/1\nprepend-path --duplicates PATH /c\n' % self.tmp
+        lmod = modules.native_text(t, 'lmod')
+        self.assertIn('prepend-path PATH /opt/x/bin\n', lmod)
+        self.assertIn('prepend-path LD_LIBRARY_PATH /opt/x/lib\n', lmod)   # created by the script: prepended
+        self.assertIn('setenv CMPLR_ROOT {/opt/x y}\n', lmod)
+        self.assertIn('unsetenv HOME\n', lmod)
+        self.assertIn('depends-on ucx/1\n', lmod)
+        self.assertIn('prepend-path PATH /c\n', lmod)
+        self.assertNotIn('\nsource-sh', lmod)
+        env5 = modules.native_text(t, 'envmodules')
+        self.assertIn('prereq ucx/1\n', env5)
+        self.assertIn('prepend-path --duplicates PATH /c\n', env5)
+        self.assertNotIn('\nsource-sh', env5)
+        self.assertTrue(os.path.isfile(vars_sh))
+        with self.assertRaises(Die):
+            modules.native_text('source-sh bash /nonexistent/vars.sh\n', 'lmod')
+        self.write_file('args.sh', 'export ETABLI_TEST_ARG="$1"\n')
+        t2 = 'set prefix %s\nsource-sh bash $prefix/args.sh --config=$prefix/x.cfg\n' % self.tmp
+        self.assertIn('setenv ETABLI_TEST_ARG --config=%s/x.cfg\n' % self.tmp, modules.native_text(t2, 'lmod'))
+        # written for a native label with Lmod
+        cfg = self.cfg('[paths]\nroot = %s/root\ntmp = %s/tmp\n' % (self.tmp, self.tmp))
+        lmod_init = self.write_file('lmod.sh', 'module () { echo "Modules based on Lua: Version 8.7.53" >&2; }\n')
+        native.init(cfg, 'l-native', lmod_init)
+        lab = image.Label(cfg, 'l-native')
+        cat = catalogue.Catalogue(cfg)
+        nv = cat.compiler('nvhpc', '26.11')
+        modules.write(cat, lab, nv)
+        text = read_text(modules.path(lab, nv))
+        self.assertNotIn('prepend-path --duplicates', text)
+        self.assertIn('\nprepend-path PATH $sdk/cuda/12.9/bin\n', text)
+        self.assertIn('\nsource $prefix/modulefiles/nvhpc-hpcx-cuda12/26.11\n', text)
+        self.assertIn('\nprepend-path PATH $sdk/cuda/12.9/bin\n', text)
+        nc = cat.libs_of(nv)[1]
+        modules.write(cat, lab, nc)
+        self.assertIn('depends-on nvhpc/26.11\ndepends-on hdf5/1.14.6\n', read_text(modules.path(lab, nc)))
+
+    def test_bash_env(self):
+        """bash_env.sh: on the host, the host's module command is kept; etabli's own replaces it."""
+        mp = os.path.join(self.tmp, 'mp')
+        os.makedirs(mp)
+        own = self.write_file('own.sh', 'module () { echo "own $*"; }\n')
+        script = 'module () { echo "host $*"; }; source %s; module avail' % os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'etabli', 'data', 'bash_env.sh')
+        base = {'PATH': '/usr/bin:/bin', 'ETABLI_NATIVE': '1', 'ETABLI_MODULES_INIT': own, 'ETABLI_MODULEPATH': mp}
+        import subprocess
+        out = subprocess.check_output(['bash', '-c', script], env=base, universal_newlines=True)
+        self.assertEqual(out.split('\n')[:2], ['host use %s' % mp, 'host avail'])
+        out = subprocess.check_output(['bash', '-c', script], env=dict(base, ETABLI_MODULES_OWN='1'),
+                                      universal_newlines=True)
+        self.assertEqual(out.split('\n')[:2], ['own use %s' % mp, 'own avail'])
+        out = subprocess.check_output(['bash', '-c', 'source %s; module avail' % script.split('source ')[1].split(';')[0]],
+                                      env=base, universal_newlines=True)
+        self.assertEqual(out.split('\n')[:2], ['own use %s' % mp, 'own avail'])   # no host module: own
 
 if __name__ == '__main__':
     unittest.main()

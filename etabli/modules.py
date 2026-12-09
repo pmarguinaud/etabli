@@ -3,10 +3,16 @@
     <label>/modulefiles/core/<compiler>/<version>          compilers: `module use` their library directory
     <label>/modulefiles/core/<lib>/<version>               core libraries (ucx, mkl)
     <label>/modulefiles/<compiler>-<version>/<lib>/<version>
+
+The templates are written for Environment Modules 5. For a native label they are adapted to its module command
+(native_text): `source-sh` is replaced by what the script changes (Environment Modules < 4.6 and Lmod do not have it),
+and for Lmod, `prereq` becomes `depends-on` (Lmod does not load a prereq) and `prepend-path --duplicates` a plain
+prepend-path (Lmod moves a path prepended again to the front; it does not know --duplicates).
 """
 
 import os
 import re
+import subprocess
 
 from . import __version__
 from .util import CODE_DIR, die, info, write_text
@@ -109,12 +115,108 @@ def refresh(cfg, cat, label=None):
     info('%d modulefile(s) rewritten' % n)
 
 
+# --- native labels ----------------------------------------------------------------
+
+# variables that are lists of paths: prepended to, not set, when a script creates them
+_PATHLIKE = re.compile(r'(PATH|_PATHS?|^OCL_ICD_FILENAMES)$')
+# variables bash sets by itself
+_IGNORED = ('_', 'PWD', 'OLDPWD', 'SHLVL', 'BASHOPTS', 'SHELLOPTS', 'BASH_VERSINFO', 'BASH_ARGC', 'BASH_ARGV',
+            'BASH_LINENO', 'BASH_SOURCE', 'BASH_EXECUTION_STRING')
+
+
+def _tcl_word(v):
+    if not v:
+        return '{}'
+    if re.match(r'^[A-Za-z0-9_./:,=+@%-]+$', v):
+        return v
+    if '{' not in v and '}' not in v and not v.endswith('\\'):
+        return '{%s}' % v
+    return '"%s"' % re.sub(r'([\\"$\[\]])', r'\\\1', v)
+
+
+def _env_of(script, args=()):
+    """The environment of a clean bash before and after sourcing script with args: (before, after)."""
+    from .runtime import Native
+    sep = '\0--etabli--\0'
+    cmd = "env -0; printf '\\0--etabli--\\0'; source %s > /dev/null 2>&1; env -0" % ' '.join(
+        _sh_quote(a) for a in [script] + list(args))
+    p = subprocess.run(['bash', '-c', cmd], stdout=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                       env=Native(None).host_env(clean=True))
+    out = p.stdout.decode('utf-8', 'replace')
+    if sep not in out:
+        die('cannot source %s' % script)
+    a, b = out.split(sep, 1)
+
+    def parse(t):
+        d = {}
+        for item in t.split('\0'):
+            if '=' in item:
+                k, v = item.split('=', 1)
+                d[k] = v
+        return d
+    return parse(a), parse(b)
+
+
+def _sh_quote(s):
+    return "'" + s.replace("'", "'\\''") + "'"
+
+
+def source_sh_text(script, args=()):
+    """Modulefile commands doing what sourcing script (bash) with args does to the environment."""
+    if not os.path.isfile(script):
+        die('source-sh: no such script %s' % script)
+    before, after = _env_of(script, args)
+    lines = ['# what `source-sh bash %s` does, computed when this modulefile was written'
+             % ' '.join([script] + list(args))]
+    for k in sorted(set(before) | set(after)):
+        if k in _IGNORED or k.startswith('BASH_FUNC_'):
+            continue
+        old, new = before.get(k), after.get(k)
+        if old == new:
+            continue
+        if new is None:
+            lines.append('unsetenv %s' % k)
+        elif old and new.endswith(':' + old):
+            lines.append('prepend-path %s %s' % (k, _tcl_word(new[:-len(old) - 1])))
+        elif old and new.startswith(old + ':'):
+            lines.append('append-path %s %s' % (k, _tcl_word(new[len(old) + 1:])))
+        elif not old and _PATHLIKE.search(k):
+            lines.append('prepend-path %s %s' % (k, _tcl_word(new.strip(':'))))
+        else:
+            lines.append('setenv %s %s' % (k, _tcl_word(new)))
+    return '\n'.join(lines)
+
+
+def native_text(text, kind):
+    """Adapt a modulefile written for Environment Modules 5 to the module command of a native label."""
+    prefix = None
+    out = []
+    for line in text.split('\n'):
+        m = re.match(r'^set prefix (\S+)\s*$', line)
+        if m:
+            prefix = m.group(1)
+        m = re.match(r'^source-sh bash (\S+)((?: \S+)*)\s*$', line)
+        if m:
+            script, args = [x.replace('$prefix', prefix or '$prefix') for x in m.groups()]
+            if '$' in script + args:
+                die('source-sh: cannot resolve %s' % line)
+            out.append(source_sh_text(script, args.split()))
+            continue
+        if kind == 'lmod':
+            line = re.sub(r'^prereq ', 'depends-on ', line)
+            line = line.replace('prepend-path --duplicates ', 'prepend-path ')
+        out.append(line)
+    return '\n'.join(out)
+
+
 def write(cat, lab, comp):
     prefix = os.path.join(lab.dir, comp.id)
     if comp.kind == 'compiler':
         text = compiler_text(cat, lab, comp, prefix)
     else:
         text = lib_text(lab, comp, prefix)
+    if lab.native:
+        text = native_text(text, lab.native_info()['modules']['kind'])
     p = path(lab, comp)
     os.makedirs(os.path.dirname(p), exist_ok=True)
     write_text(p, text, 0o644)

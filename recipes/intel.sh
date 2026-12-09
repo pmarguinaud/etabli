@@ -10,6 +10,7 @@ step_install ()
   HOME="$BUILD/home" \
   sh "$TARBALL" -a --cli --silent --eula accept --action install \
      --components "$ETABLI_COMPONENTS" --install-dir "$PREFIX"
+  etabli_pin_gcc "$PREFIX"/compiler/latest/bin/icx.cfg "$PREFIX"/compiler/latest/bin/icpx.cfg
 }
 
 step_check ()
@@ -18,6 +19,8 @@ step_check ()
   etabli_hello
   ifx --version
   icx -o hello-c hello.c && ./hello-c
+  printf '#include <iostream>\nint main () { std::cout << "hello from C++" << std::endl; }\n' > hello.cpp
+  icpx -o hello-cpp hello.cpp && ./hello-cpp
   ifx -o hello-f hello.f90 && ./hello-f
   # The installer adds MKL, Intel MPI, IPP... as dependencies of the compilers, whatever the components:
   # they stay in $PREFIX, but the intel module must not expose them (MKL is the mkl module, MPI is openmpi)

@@ -1,4 +1,5 @@
-"""compiler add, libs install, status, debug: build components inside the current image.
+"""compiler add, libs install, status, debug: build components inside the current image (or on the host, for a
+native label).
 
 A component is installed directly into its final prefix (installers and libtool record their prefix in what they
 install, so building elsewhere and renaming would break them). It counts as installed only when
@@ -250,7 +251,7 @@ class Build(object):
         self.rev = rev
         self.image = img
         self.verbose = verbose
-        self.rt = runtime.get(cfg)
+        self.rt = runtime.for_label(cfg, lab)
         self.prefix = prefix(lab, comp)
         self.dir = build_dir(cfg, lab, comp.id)
         self.meta = os.path.join(self.dir, '.etabli')
@@ -277,6 +278,9 @@ class Build(object):
             ('ETABLI_VERSION', c.version),
             ('ETABLI_RECIPE', e.recipe),
             ('ETABLI_MODULEPATH', os.path.join(self.lab.dir, 'modulefiles', 'core')),
+            ('ETABLI_MODULES_INIT', self.lab.modules_init()),
+            ('ETABLI_NATIVE', '1' if self.lab.native else ''),
+            ('ETABLI_GCC_INSTALL_DIR', self.lab.native_info().get('gcc_install_dir', '') if self.lab.native else ''),
             ('ETABLI_COMPILER', c.compiler.module if c.compiler else ''),
             ('ETABLI_COMPILER_NAME', c.compiler.name if c.compiler else ''),
             ('ETABLI_COMPILER_VERSION', c.compiler.version if c.compiler else ''),
@@ -291,9 +295,10 @@ class Build(object):
         for k, v in values:
             s += _shell_assign(k, v)
         s += '\numask 022\n\n'
-        s += '# modules of the image; host module variables are meaningless here\n'
+        s += '# the module command of the label (of the image, or chosen by etabli native init), with only its modules\n'
+        s += 'unset -f module ml 2> /dev/null\n'
         s += 'unset LOADEDMODULES _LMFILES_ MODULEPATH\n'
-        s += 'source /usr/share/modules/init/bash\n'
+        s += 'source "$ETABLI_MODULES_INIT" || etabli_env_ok=0\n'
         s += 'module use "$ETABLI_MODULEPATH"\n'
         s += 'etabli_env_ok=1\n'
         loads = []
@@ -344,7 +349,7 @@ class Build(object):
         write_text(os.path.join(self.meta, 'step'), step + '\n')
         info('%s: %s' % (self.comp.id, step))
         cmd = self.argv(['bash', os.path.join(DATA, 'run-step.sh'), self.dir, step])
-        env = self.rt.host_env(container=self.container_env())
+        env = self.rt.host_env(container=self.container_env(), clean=True)
         with open(self.log, 'a') as log:
             log.write('\n===== etabli: step %s, %s\n===== %s\n'
                       % (step, time.strftime('%Y-%m-%dT%H:%M:%S'), quote(cmd)))
@@ -443,7 +448,8 @@ def interactive():
 def debug_argv(b, step):
     """Runtime command for an interactive shell in the build environment."""
     rc = os.path.join(DATA, 'debug.rc')
-    return b.argv(['bash', '--rcfile', rc, '-i']), b.rt.host_env(container=b.container_env({'ETABLI_DEBUG_STEP': step}))
+    return b.argv(['bash', '--rcfile', rc, '-i']), b.rt.host_env(container=b.container_env({'ETABLI_DEBUG_STEP': step}),
+                                                               clean=True)
 
 
 def open_shell(b, step, mode):
@@ -599,8 +605,13 @@ def status(cfg, label=None):
         print('nothing installed in %s' % cfg.root())
     for name in labels:
         lab = image.Label(cfg, name)
-        cur = lab.current()
-        print('%s (current image: %s)' % (name, image.rev_name(cur) if cur else 'none'))
+        if lab.native:
+            n = lab.native_info()
+            print('%s (native: %s, module command: %s %s)'
+                  % (name, n.get('os', {}).get('pretty', '?'), n['modules']['kind'], n['modules'].get('version', '')))
+        else:
+            cur = lab.current()
+            print('%s (current image: %s)' % (name, image.rev_name(cur) if cur else 'none'))
         bdir = os.path.join(cfg.tmp(), 'build', name)
         failed = _failed_builds(bdir)
         busy = _locked(lab)
@@ -670,10 +681,13 @@ def debug(cfg, what, label=None, mode='shell'):
     meta = json.loads(read_text(os.path.join(d, '.etabli', 'info.json')))
     step = read_text(os.path.join(d, '.etabli', 'step')).strip()
     comp = _component_from_id(cat, i)
-    rev = image.parse_rev(meta['revision'])
-    img = meta['image']
-    if not os.path.isfile(img):
-        die('the image of this build is gone: %s' % img)
+    if lab.native:
+        rev, img = None, None
+    else:
+        rev = image.parse_rev(meta['revision'])
+        img = meta['image']
+        if not os.path.isfile(img):
+            die('the image of this build is gone: %s' % img)
     b = Build(cfg, cat, lab, comp, rev, img)
     if not open_shell(b, step, mode):
         die('could not open the debug shell')

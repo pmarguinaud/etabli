@@ -1,11 +1,17 @@
-# Run-control file of `etabli shell` (bash, inside the image).
+# Run-control file of `etabli shell` (bash, inside the image, or on the host for a native label).
 
-[ -f /etc/bash.bashrc ] && source /etc/bash.bashrc
+if [ -n "$ETABLI_NATIVE" ]
+then
+  # on the host: the usual settings (the module command of the host included)
+  [ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc"
+else
+  [ -f /etc/bash.bashrc ] && source /etc/bash.bashrc
+fi
 
 # module command and the label's modules (also done by BASH_ENV for non-interactive bash)
 source "$ETABLI_CODE/etabli/data/bash_env.sh"
 
-# Personal settings for etabli shells (aliases, editing mode, ...): not the host's ~/.bashrc,
+# Personal settings for etabli shells (aliases, editing mode, ...); in an image, not the host's ~/.bashrc,
 # which is written for the host system
 [ -f "$HOME/.etabli/bashrc" ] && source "$HOME/.etabli/bashrc"
 

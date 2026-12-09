@@ -8,10 +8,14 @@
 
 Every operation is an `etabli` subcommand. Nobody has to enter the container by hand to install anything, and nothing needs root.
 
+Where the host system is recent enough (e.g. Red Hat 8 at ECMWF), the same compilers and libraries can also be built and used
+**without a container**, in a *native label* (section 9).
+
 Contents: [overview](#overview) · [1. code and site](#1-install-the-code-and-configure-the-site) ·
 [2. image](#2-install-an-image) · [3. compilers and libraries](#3-add-a-compiler-and-its-libraries) ·
 [4. image upgrade](#4-upgrade-the-image) · [5. failed builds](#5-when-a-build-fails) ·
-[6. new code release](#6-a-new-release-of-etabli) · [7. troubleshooting](#7-troubleshooting) · [8. reference](#8-command-reference)
+[6. new code release](#6-a-new-release-of-etabli) · [7. troubleshooting](#7-troubleshooting) · [8. reference](#8-command-reference) ·
+[9. without a container](#9-without-a-container-native-labels)
 
 ## Overview
 
@@ -225,6 +229,10 @@ The oneAPI installer is asked for the C/C++ and Fortran compilers only, but it a
 in `compilers/intel/2026.1`. The `intel` module ignores them (the check step makes sure): MKL is the `mkl` module (the standalone
 installer), and MPI is `openmpi`.
 
+The standalone MKL installer, too, installs Intel MPI next to MKL, TBB and the OpenMP runtime. The `mkl` module sets everything but
+Intel MPI (`setvars.sh --config=etabli-setvars.cfg`, `mpi=exclude`), whose `mpirun` would otherwise hide OpenMPI's; its check step
+makes sure. An MKL installed before this change must be installed again (its prefix has no `etabli-setvars.cfg`).
+
 ## 4. Upgrade the image
 
 Only **additions** are allowed. A new revision installs extra packages from the same apt snapshot, so everything built with rN keeps working with
@@ -334,6 +342,7 @@ Every runtime command can be printed: `etabli exec --print true`. The build log 
 etabli [--site SITE] config
 etabli [--site SITE] image build [--from PARENT.sif] [--add PKG,...] [-o PATH] [--dry-run]
 etabli image install IMAGE.sif | upgrade IMAGE.sif | list | rollback LABEL rN
+etabli native init [--label NAME] [--modules auto|own|INIT] [--force]
 etabli catalogue
 etabli compiler add NAME VERSION [--no-libs] [--label L] [--on-failure M] [--resume] [-v]
 etabli libs install NAME/VERSION... [--only LIB,...] [--label L] [--on-failure M] [--resume] [-v]
@@ -345,3 +354,63 @@ etabli shell | exec [--label L] [--revision rN] [--bind SRC[:DEST[:ro]]]... [--p
 ```
 
 `etabli <command> --help` describes each option.
+
+## 9. Without a container (native labels)
+
+A **native label** is a label without an image: its compilers and libraries are built on the host system and used there. Everything
+else is the same: catalogue, recipes, layout below `<root>/<label>`, modulefiles, `compiler add`, `libs install`, `status`, `debug`,
+`shell`, `exec`. Image labels and native labels can live side by side below one root.
+
+```
+etabli native init                        # -> <root>/rhel-8.10-native (name from /etc/os-release; or --label NAME)
+etabli compiler add nvhpc 26.11 --label rhel-8.10-native
+etabli compiler add rocm 24.3.0 --label rhel-8.10-native
+etabli status
+```
+
+With only one label below the root, `--label` can be left out; otherwise give it, or set `[run] label` or `ETABLI_LABEL`.
+
+**What the host needs.** Everything the image provides to the recipes: gcc, g++, gfortran, make, cmake, perl, python3, tar, gzip,
+bzip2, xz, m4, patch, pkg-config, and the development files of numactl, rdma-core (InfiniBand verbs, for UCX) and zlib. `native init`
+lists the commands it does not find. The compilers set their own requirements on the system: glibc and gcc versions for NVHPC and
+ROCm (Red Hat 8 is enough for both), and the host's gcc is the one UCX and the core libraries are built with.
+
+**Builds** run on the host in a clean environment: `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, `HOME`, `USER`
+and the build variables, nothing else from the admin's session (no loaded modules, no `LD_LIBRARY_PATH`). OpenMPI uses the system's PMIx
+when there is one (`pkg-config pmix`), else its own.
+
+**The host's gcc.** The clang-based drivers (Intel `icx`/`icpx`, ROCm `amdclang`/`amdclang++`) take by themselves the newest
+`/usr/lib/gcc/<triple>/<N>`, which may hold only a gcc runtime without C++ headers (sxalgo1: gcc 14 runtime, gcc 13 compiler), and then
+fail with `C++ header location not resolved`. `native init` records the directory of the host's gcc (`gcc_install_dir` in
+`native.json`), and the Intel and ROCm recipes add `--gcc-install-dir=` to the drivers' configuration files (`icx.cfg`, `icpx.cfg`,
+ROCm's `clang*.cfg`): the compilers use the gcc UCX and the core libraries were built with, also when called by `mpicc`.
+
+**The module command.** etabli's modulefiles need Lmod or Environment Modules 4 or newer. `native init` chooses (`--modules`):
+
+* `auto` (default): the host's module command if it is one of those (found from `LMOD_PKG`, `MODULESHOME` or the usual places, and
+  checked in a clean environment); otherwise `own`;
+* `own`: Environment Modules (5.7.0, catalogue entry `[modules 5.7.0]`), built by etabli into `<label>/tools/modules/5.7.0`; it then
+  replaces the host's module command in `etabli shell` and `etabli exec` (the host's, if any, is Environment Modules 3.2 or broken);
+* the path of the bash init script of a module command.
+
+The choice is written in `<label>/native.json`, with the system's name, glibc and gcc; `etabli status` shows it.
+`native init --force` chooses again (installed components are kept; run `etabli modules refresh` afterwards).
+
+The modulefiles are written for Environment Modules 5, and adapted when written for a native label: `source-sh` (Intel, MKL), which
+Environment Modules < 4.6 (Red Hat 8 has 4.5) and Lmod do not have, is replaced by the changes the script makes on this host;
+with Lmod, `prereq` becomes `depends-on` (Lmod does not load a prereq; with `depends-on`, `module load openmpi` loads `ucx`, as
+Environment Modules 5 does with `prereq`) and `prepend-path --duplicates` a plain `prepend-path`.
+
+**Users** of a native label do not need etabli: with the host's module command,
+
+```
+module use <root>/<label>/modulefiles/core
+module load nvhpc/26.11
+```
+
+or, on a host without a usable module command, `source <root>/<label>/tools/modules/5.7.0/init/bash` first. `etabli shell --label
+<label>` and `etabli exec --label <label> -- CMD` do this for them, on the host: no binds, no GPU option, the host's `~/.bashrc` in the
+shell.
+
+**Tested** on sxalgo1 (Ubuntu 24.04, no module command: Environment Modules built by etabli). The modulefiles were loaded with Lmod
+8.6 on a test tree. **Not tested yet**: a real install with Lmod (ECMWF) or with Environment Modules 4.5, runs on GPUs, runs across nodes.
