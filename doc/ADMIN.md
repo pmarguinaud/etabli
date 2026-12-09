@@ -86,7 +86,7 @@ tmp  = /scratch/work/${env:USER}/etabli # build trees: large, temporary, per adm
 
 [build]
 nthread    = 32
-proxy      = http://proxy.meteo.fr:11011
+proxy      =                            # empty: http(s)_proxy of the environment, if any (Belenos login nodes need none)
 group      =                            # optional: chgrp -R of each installed component
 on_failure = ask                        # section 5
 
@@ -172,8 +172,8 @@ then their CUDA 12 builds.
 
 ### Versions that are not in the catalogue
 
-`etabli catalogue` shows two kinds of lines: versions (`nvhpc 26.9`), and products marked `*` whose download URL is a template, for
-which **any version** can be installed:
+`etabli catalogue` shows two kinds of lines: versions (`nvhpc 26.9`), and products marked `*` whose download URL is a template (or is
+found in a directory listing, for ROCm), for which **any version** can be installed:
 
 ```
 nvhpc     *        compiler   libs: hdf5/1.14.6 ...   [any version: https://.../hpc-sdk/${version}/nvhpc_20${major}_${nodot}_...]
@@ -187,6 +187,9 @@ NVHPC, UCX, OpenMPI, HDF5 and NetCDF have URL templates. ROCm's file names carry
 etabli reads the listing and takes the one file that matches `therock-afar-<version>-multiarch-*.tar.bz2`. None, or several, stop the
 install with the names found; give the `url` in a `[rocm <version>]` section then. A matching file already in `<root>/sources` is used
 without reading the listing. Intel and MKL have neither (hashed URLs, no public listing): one section per version.
+
+ROCm 24.4.0 and later: AMD's notes say that the CMA transport of UCX ≤ 1.22 is broken with them; until UCX 1.23, jobs must set
+`UCX_TLS=^cma`. etabli does not set it.
 
 * **sha256.** A version of the catalogue has its sha256 pinned. A version made from a template has none: etabli prints the sha256 of
   the first download and records it in `<root>/sources/<file>.sha256`; every later install (other labels, other compilers) must
@@ -293,7 +296,7 @@ etabli libs install rocm/24.3.0               # or rebuild that component from s
 
 ## 6. A new release of etabli
 
-New versions do not need a release when the product has a URL template, or when a section in `<root>/catalogue.ini` is enough
+New versions do not need a release when the product has a URL template or a listing, or when a section in `<root>/catalogue.ini` is enough
 (section 3). A release brings recipe changes, new products, and pinned sha256 for the versions that were tested:
 
 ```
@@ -301,7 +304,6 @@ git clone --branch v1.1 https://github.com/pmarguinaud/etabli /opt/softs/etabli/
 /opt/softs/etabli/code/v1.1/bin/etabli host-module        # writes modulefiles-host/etabli/<new version>
 module switch etabli etabli/<new version>
 etabli modules refresh                                    # modulefiles of installed components, as the new release writes them
-etabli compiler add nvhpc 26.11
 ```
 
 Each installed component records the release that built it (`etabli status`). Older releases can be removed once their host module is
@@ -314,8 +316,10 @@ no longer used.
 | `[paths] root is not set` / wrong paths | `etabli config`: which site and files were used; `--site` or `ETABLI_SITE` |
 | `label ... is locked by another etabli process` | another install runs in that label (`etabli status`); wait. A lock is released when its process ends, even killed |
 | sha256 mismatch | the file in `<root>/sources` differs from the catalogue or from `<file>.sha256`, recorded at its first download: delete the file (and the `.sha256`) to download again, after checking the vendor's checksum |
-| `X Y is not in the catalogue` | the product has no URL template: add a `[X Y]` section to `<root>/catalogue.ini` (section 3) |
-| download fails | `[build] proxy`; or put the file in `<root>/sources` by hand |
+| `X Y is not in the catalogue` | the product has no URL template nor listing (Intel, MKL): add a `[X Y]` section to `<root>/catalogue.ini` (section 3) |
+| `no file matching ...` / `several files match ...` (ROCm) | that version is not in AMD's listing under that name: give its `url` in a `[rocm X]` section |
+| download times out | `[build] proxy` unreachable from this node, or needed and missing: try `curl -I <url>` with and without it |
+| download fails | check the URL (`etabli catalogue`); or put the file in `<root>/sources` by hand |
 | `needs about N GB` | free space in `[paths] tmp` or `[paths] root` |
 | a component shows `partial` | an install was interrupted: the next install removes and rebuilds it |
 | programs fail with `GLIBC_...` errors in the container | a host `LD_PRELOAD` reached the container: list the variable in `[run] unset_env` |
