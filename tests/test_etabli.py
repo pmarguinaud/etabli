@@ -251,9 +251,14 @@ class TestCatalogueFiles(TmpDir):
         self.assertIn('/v1_14/v1_14_7/', cat.entry('hdf5', '1.14.7').url)
         self.assertIn('/v5.0/openmpi-5.0.8.', cat.entry('openmpi', '5.0.8').url)
         self.assertIn('nvhpc', cat.templates())
-        self.assertNotIn('rocm', cat.templates())
+        self.assertIn('rocm', cat.templates())
+        self.assertNotIn('intel', cat.templates())
         with self.assertRaises(Die):
-            cat.entry('rocm', '25.0.0')       # no template: one section per version
+            cat.entry('intel', '2027.0')      # no template: one section per version
+        r = cat.entry('rocm', '24.4.0')
+        self.assertEqual((r.url, r.file), ('', None))   # found at fetch time
+        self.assertEqual(r.pattern, 'therock-afar-24.4.0-multiarch-*.tar.bz2')
+        self.assertEqual(cat.entry('rocm', '24.3.0').file, 'therock-afar-24.3.0-multiarch-10.1.0-592954c.tar.bz2')
         with self.assertRaises(Die):
             cat.entry('nvhpc', '../26.9')     # not a version
         self.assertEqual(install._component_from_id(cat, 'libs/nvhpc-27.1/hdf5/1.14.6').id,
@@ -263,7 +268,7 @@ class TestCatalogueFiles(TmpDir):
         root = os.path.join(self.tmp, 'root')
         os.makedirs(root)
         self.write('root/catalogue.ini', '[nvhpc 27.1]\nsha256 = ABC\ncuda = 13.4\n\n'
-                                         '[rocm 25.0.0]\nkind = compiler\nurl = https://x/rocm-25.tar.bz2\n'
+                                         '[rocm 25.0.0]\nurl = https://x/rocm-25.tar.bz2\n'
                                          'libs = hdf5/1.14.6\n')
         cfg = self.cfg('[paths]\nroot = %s\n' % root)
         cat = catalogue.Catalogue(cfg)
@@ -321,6 +326,49 @@ class TestCatalogueFiles(TmpDir):
         os.unlink(record)
         install.fetch(cfg, catalogue.Catalogue(cfg).entry('foo', '1.0'))
         self.assertEqual(read_text(record).split()[0], install.sha256(dest))
+
+    def test_index_pattern(self):
+        import http.server
+        import threading
+        site = os.path.join(self.tmp, 'site', 'flang')
+        os.makedirs(site)
+        for f in ('therock-afar-24.3.0-multiarch-10.1.0-592954c.tar.bz2', 'therock-afar-24.3.0-multiarch-10.1.0-592954c.txt',
+                  'therock-afar-24.4.0-multiarch-10.3.0-a71da8f.tar.bz2', 'therock-afar-24.4.0-multiarch-10.3.0-a71da8f.html',
+                  'therock-afar-24.5.0-multiarch-1-aaa.tar.bz2', 'therock-afar-24.5.0-multiarch-2-bbb.tar.bz2'):
+            with open(os.path.join(site, f), 'w') as fh:
+                fh.write(f)
+        top = os.path.join(self.tmp, 'site')
+
+        class Handler(http.server.SimpleHTTPRequestHandler):
+            def translate_path(self, path):
+                return os.path.join(top, path.lstrip('/'))
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            index = 'http://127.0.0.1:%d/flang/' % server.server_port
+            os.environ['ETABLI_CATALOGUE'] = self.write('t.ini', '[rocm]\nindex = %s\n' % index)
+            cfg = self.cfg('[paths]\nroot = %s/root\n[build]\nproxy =\n' % self.tmp)
+            os.environ.pop('http_proxy', None)
+            os.environ.pop('no_proxy', None)
+            dest = install.fetch(cfg, catalogue.Catalogue(cfg).entry('rocm', '24.4.0'))
+            self.assertEqual(os.path.basename(dest), 'therock-afar-24.4.0-multiarch-10.3.0-a71da8f.tar.bz2')
+            self.assertEqual(read_text(dest), os.path.basename(dest))
+            with self.assertRaises(Die):          # two builds of 24.5.0
+                install.fetch(cfg, catalogue.Catalogue(cfg).entry('rocm', '24.5.0'))
+            with self.assertRaises(Die):          # none
+                install.fetch(cfg, catalogue.Catalogue(cfg).entry('rocm', '24.6.0'))
+            # a file already in sources is used without the listing
+            server.shutdown()
+            e = catalogue.Catalogue(cfg).entry('rocm', '24.4.0')
+            self.assertEqual(install.fetch(cfg, e), dest)
+            self.assertEqual(e.url, index + 'therock-afar-24.4.0-multiarch-10.3.0-a71da8f.tar.bz2')
+        finally:
+            server.shutdown()
+            server.server_close()
 
 class TestModules(TmpDir):
 

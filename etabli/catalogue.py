@@ -20,7 +20,7 @@ CATALOGUE = os.path.join(CODE_DIR, 'etc', 'catalogue.ini')
 RECIPES = os.path.join(CODE_DIR, 'recipes')
 
 # keys with a meaning for etabli itself; the others are passed to the recipe as ETABLI_<KEY>
-KNOWN_KEYS = ('kind', 'scope', 'url', 'file', 'sha256', 'recipe', 'libs', 'requires', 'disk')
+KNOWN_KEYS = ('kind', 'scope', 'url', 'file', 'index', 'pattern', 'sha256', 'recipe', 'libs', 'requires', 'disk')
 
 # versions are used in paths and module names
 VERSION_RE = re.compile(r'^[0-9][0-9A-Za-z.+_-]*$')
@@ -113,9 +113,18 @@ class Entry(object):
         if self.kind == 'lib' and self.scope not in ('core', 'compiler'):
             die('catalogue: [%s] scope must be core or compiler' % section)
         self.url = expand(self.values.get('url', ''), version, section)
-        if not self.url:
-            die('catalogue: [%s] has no url' % section)
-        self.file = expand(self.values.get('file', ''), version, section) or self.url.rstrip('/').split('/')[-1]
+        # without url: the one file of the directory listing <index> whose name matches <pattern>,
+        # found when the file is fetched (install.resolve)
+        self.index = expand(self.values.get('index', ''), version, section)
+        self.pattern = expand(self.values.get('pattern', ''), version, section)
+        if self.url:
+            self.file = expand(self.values.get('file', ''), version, section) or self.url.rstrip('/').split('/')[-1]
+        elif self.index and self.pattern:
+            if '/' in self.pattern:
+                die('catalogue: [%s] pattern is a file name, without /' % section)
+            self.file = None
+        else:
+            die('catalogue: [%s] has no url (nor index and pattern)' % section)
         self.sha256 = self.values.get('sha256', '').strip().lower()
         recipe = self.values.get('recipe', self.name)
         # a name in recipes/, or a path (for testing a recipe outside the code release)
@@ -135,7 +144,8 @@ class Entry(object):
 
 class Catalogue(object):
     """[name version] sections describe one version. A [name] section gives defaults for all the versions of name;
-    if its url (and file) use ${version}, ${major}, ..., any version can be installed without a section of its own."""
+    if its url (and file) use ${version}, ${major}, ..., any version can be installed without a section of its own;
+    the same if it has an index (a directory listing) and a pattern using them."""
 
     def __init__(self, cfg=None):
         self.files = catalogue_files(cfg)
@@ -170,8 +180,9 @@ class Catalogue(object):
         return Entry(name, version, values, pinned)
 
     def templates(self):
-        """Products whose url is a template: name -> Entry-like defaults."""
-        return dict((n, d) for n, d in self.products.items() if VAR_RE.search(d.get('url', '')))
+        """Products whose url, or index pattern, is a template: name -> defaults."""
+        return dict((n, d) for n, d in self.products.items()
+                    if VAR_RE.search(d.get('url', '')) or (d.get('index') and VAR_RE.search(d.get('pattern', ''))))
 
     def entry(self, name, version):
         e = self.entries.get((name, version))

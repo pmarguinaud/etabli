@@ -16,12 +16,15 @@ The build directory is removed after a success, and kept after a failure (see `e
 """
 
 import fcntl
+import fnmatch
+import html.parser
 import json
 import os
 import shutil
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 
 from . import image, modules, runtime
@@ -119,6 +122,52 @@ def _download(cfg, url, dest):
     return part
 
 
+class _Links(html.parser.HTMLParser):
+
+    def __init__(self):
+        html.parser.HTMLParser.__init__(self)
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == 'a':
+            for k, v in attrs:
+                if k == 'href' and v:
+                    self.links.append(v)
+
+
+def resolve(cfg, entry, sources):
+    """For an entry with index and pattern instead of url: set its url and file.
+
+    A file of sources matching the pattern is used without network access; otherwise the index (a directory listing)
+    must have exactly one matching file."""
+    if entry.url:
+        return
+    names = sorted(f for f in os.listdir(sources) if fnmatch.fnmatchcase(f, entry.pattern)
+                   and not f.endswith(('.sha256', '.partial'))) if os.path.isdir(sources) else []
+    where = sources
+    if not names:
+        info('looking for %s in %s' % (entry.pattern, entry.index))
+        try:
+            with _opener(cfg).open(entry.index, timeout=120) as r:
+                text = r.read().decode('utf-8', 'replace')
+        except (OSError, ValueError) as e:
+            die('cannot read %s: %s' % (entry.index, e))
+        p = _Links()
+        p.feed(text)
+        names = sorted(set(n for n in (urllib.parse.unquote(urllib.parse.urlsplit(h).path.rstrip('/').split('/')[-1])
+                                       for h in p.links)
+                           if n and fnmatch.fnmatchcase(n, entry.pattern)))
+        where = entry.index
+    if not names:
+        die('%s %s: no file matching %s in %s' % (entry.name, entry.version, entry.pattern, where))
+    if len(names) > 1:
+        die('%s %s: several files match %s in %s: %s\n  choose one with url = ... in a [%s %s] section'
+            % (entry.name, entry.version, entry.pattern, where, ' '.join(names), entry.name, entry.version))
+    entry.file = names[0]
+    entry.url = urllib.parse.urljoin(entry.index.rstrip('/') + '/', urllib.parse.quote(entry.file))
+    info('%s %s: %s' % (entry.name, entry.version, entry.url))
+
+
 def fetch(cfg, entry):
     """Return the path of the entry's file in [paths] sources, downloading and checking it if needed.
 
@@ -126,6 +175,7 @@ def fetch(cfg, entry):
     in <file>.sha256 next to it, and later uses (other labels, other compilers) must match it."""
     sources = cfg.get('paths', 'sources')
     os.makedirs(sources, exist_ok=True)
+    resolve(cfg, entry, sources)
     dest = os.path.join(sources, entry.file)
     record = dest + '.sha256'
     expected, source = entry.sha256, 'the catalogue'

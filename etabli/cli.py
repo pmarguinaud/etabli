@@ -80,7 +80,7 @@ def _cmd_catalogue(cfg, a):
             for (n, v), e in cat.entries.items()]
     for n, d in cat.templates().items():
         rows.append((d.get('kind', ''), d.get('scope', 'compiler'), n, '*', d.get('libs', '').split(),
-                     d.get('requires', '').split(), '  [any version: %s]' % d['url']))
+                     d.get('requires', '').split(), '  [any version: %s]' % (d.get('url') or d['index'].rstrip('/') + '/' + d['pattern'])))
     for kind, scope, n, v, libs, requires, note in sorted(rows, key=lambda r: (r[0] != 'compiler', r[2], r[3])):
         what = kind if kind == 'compiler' else '%s lib' % scope
         extra = ('libs: ' + ' '.join(libs)) if libs else (('requires: ' + ' '.join(requires)) if requires else '')

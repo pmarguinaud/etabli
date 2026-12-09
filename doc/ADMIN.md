@@ -182,7 +182,11 @@ nvhpc     26.9     compiler   libs: hdf5/1.14.6 ...
 etabli compiler add nvhpc 27.1            # no new etabli release needed
 ```
 
-NVHPC, UCX, OpenMPI, HDF5 and NetCDF have templates; ROCm, Intel and MKL do not (their URLs carry build numbers or hashes).
+NVHPC, UCX, OpenMPI, HDF5 and NetCDF have URL templates. ROCm's file names carry a build number and a hash
+(`therock-afar-24.4.0-multiarch-10.3.0-a71da8f.tar.bz2`), so `[rocm]` gives instead the download directory (`index`) and a `pattern`:
+etabli reads the listing and takes the one file that matches `therock-afar-<version>-multiarch-*.tar.bz2`. None, or several, stop the
+install with the names found; give the `url` in a `[rocm <version>]` section then. A matching file already in `<root>/sources` is used
+without reading the listing. Intel and MKL have neither (hashed URLs, no public listing): one section per version.
 
 * **sha256.** A version of the catalogue has its sha256 pinned. A version made from a template has none: etabli prints the sha256 of
   the first download and records it in `<root>/sources/<file>.sha256`; every later install (other labels, other compilers) must
