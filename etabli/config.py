@@ -18,8 +18,13 @@ SITES_DIR = os.path.join(CODE_DIR, 'etc', 'sites')
 def _parser():
     p = configparser.ConfigParser(interpolation=configparser.ExtendedInterpolation(),
                                   inline_comment_prefixes=('#', ';'))
-    # ${env:NAME}; '$' must be doubled to survive interpolation
-    p.read_dict({'env': dict((k, v.replace('$', '$$')) for k, v in os.environ.items())})
+    # ${env:NAME}; '$' must be doubled to survive interpolation.
+    # Option names are case-insensitive: when two variables differ only by case
+    # (TMPDIR and tmpdir on Belenos), the upper-case one wins.
+    env = {}
+    for k in sorted(os.environ, key=lambda k: k == k.upper()):
+        env[k.lower()] = os.environ[k].replace('$', '$$')
+    p.read_dict({'env': env})
     return p
 
 
