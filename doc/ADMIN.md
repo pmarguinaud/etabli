@@ -19,6 +19,7 @@ Contents: [overview](#overview) · [1. code and site](#1-install-the-code-and-co
 <root>/                                   /opt/softs/etabli on Belenos and Taranis
 ├── code/v1.0/                            this repository, one directory per release
 ├── modulefiles-host/etabli/<version>     host module (etabli host-module)
+├── catalogue.ini                         optional: the site's own catalogue sections (section 3)
 ├── sources/                              downloads (tarballs, installers), shared by all labels
 └── ubuntu-26.04-20260610/                a label: one image lineage and everything built with it
     ├── images/
@@ -145,8 +146,9 @@ directory for later (section 5).
 
 What happens, for each component, in order:
 
-1. everything needed is **downloaded** first, into `<root>/sources`, and checked against the sha256 of the catalogue. A missing file
-   or a wrong checksum stops before hours of building;
+1. everything needed is **downloaded** first, into `<root>/sources`, and checked against the sha256 of the catalogue (or, for a
+   version without one, against the sha256 recorded at its first download). A missing file or a wrong checksum stops before hours
+   of building;
 2. free space is checked;
 3. the recipe's steps run **inside the current image**, with `--cleanenv`: `extract`, `configure`, `build`, `install`;
 4. the **modulefile** is written;
@@ -168,10 +170,47 @@ The `nvhpc` module wraps the SDK's `nvhpc-hpcx-cuda12` modulefile (catalogue key
 compilers and `nvcc`: the V100 GPUs are not supported by CUDA 13, the SDK's newest. MPI, NCCL, NVSHMEM and the math libraries are
 then their CUDA 12 builds.
 
+### Versions that are not in the catalogue
+
+`etabli catalogue` shows two kinds of lines: versions (`nvhpc 26.9`), and products marked `*` whose download URL is a template, for
+which **any version** can be installed:
+
+```
+nvhpc     *        compiler   libs: hdf5/1.14.6 ...   [any version: https://.../hpc-sdk/${version}/nvhpc_20${major}_${nodot}_...]
+nvhpc     26.9     compiler   libs: hdf5/1.14.6 ...
+
+etabli compiler add nvhpc 27.1            # no new etabli release needed
+```
+
+NVHPC, UCX, OpenMPI, HDF5 and NetCDF have templates; ROCm, Intel and MKL do not (their URLs carry build numbers or hashes).
+
+* **sha256.** A version of the catalogue has its sha256 pinned. A version made from a template has none: etabli prints the sha256 of
+  the first download and records it in `<root>/sources/<file>.sha256`; every later install (other labels, other compilers) must
+  match it. Compare it with the vendor's checksum when one is published.
+* **Defaults.** A version made from a template takes the settings of its product (`[nvhpc]`: `cuda = 12.9`, `libs`, `disk`...). If they
+  do not suit it, the recipe's `check` step fails and nothing is marked installed: give the right values in a section for that version.
+* **The site's own sections** go in `<root>/catalogue.ini`, read after the catalogue of the code release; a key given there wins:
+
+  ```ini
+  [nvhpc 27.1]
+  sha256 = 0123...                  # pin it (optional)
+  cuda   = 13.4                     # override a default of [nvhpc]
+
+  [rocm 25.0.0]                     # a product without a template: the whole section
+  kind   = compiler
+  url    = https://repo.radeon.com/...
+  sha256 = ...
+  disk   = 40
+  libs   = ucx/1.17.0 openmpi/5.0.7 hdf5/1.14.6 netcdf-c/4.9.3 netcdf-fortran/4.6.2
+  ```
+
+  `etabli catalogue` lists the files read. The keys are described at the top of `etc/catalogue.ini`. A section that needs a recipe
+  change still needs a new release (section 6).
+
 ### Downloads without network access
 
-Copy the files named by `etabli catalogue` / `etc/catalogue.ini` (`file`, or the end of `url`) into `<root>/sources`. They are
-checked against their sha256 like downloads.
+Copy the files named by `etabli catalogue` / `etc/catalogue.ini` (`file`, or the end of `url`, with the version filled in) into
+`<root>/sources`. They are checked against their sha256 like downloads; for a version without a pinned sha256, the copy's sha256 is recorded.
 
 ### What the Intel installer adds
 
@@ -245,12 +284,13 @@ etabli libs install rocm/24.3.0               # or rebuild that component from s
 * Build directories are in `[paths] tmp`, which is per admin on Belenos/Taranis. An admin only sees their own failed builds.
 * A fix made by hand only counts once the recipe's own steps succeed. To make it last, report it so that the recipe is changed in
   the next release, or test a modified recipe without a release by copying `recipes/<name>.sh` elsewhere and setting
-  `recipe = /path/to/it.sh` in a copy of the catalogue named by `ETABLI_CATALOGUE=/path/to/catalogue.ini`.
+  `recipe = /path/to/it.sh` in a file named by `ETABLI_CATALOGUE=/path/to/test.ini` (read after the other catalogues), e.g.
+  `[hdf5 1.14.6]` with only the `recipe` line.
 
 ## 6. A new release of etabli
 
-New compiler or library versions come as new sections in `etc/catalogue.ini` (URL, sha256, libraries), with recipe changes if
-needed, in a new release:
+New versions do not need a release when the product has a URL template, or when a section in `<root>/catalogue.ini` is enough
+(section 3). A release brings recipe changes, new products, and pinned sha256 for the versions that were tested:
 
 ```
 git clone --branch v1.1 https://github.com/pmarguinaud/etabli /opt/softs/etabli/code/v1.1
@@ -269,7 +309,8 @@ no longer used.
 |---|---|
 | `[paths] root is not set` / wrong paths | `etabli config`: which site and files were used; `--site` or `ETABLI_SITE` |
 | `label ... is locked by another etabli process` | another install runs in that label (`etabli status`); wait. A lock is released when its process ends, even killed |
-| `the catalogue has no sha256` / sha256 mismatch | the file in `<root>/sources` differs from the catalogue: delete it to download again, or check the vendor's checksum |
+| sha256 mismatch | the file in `<root>/sources` differs from the catalogue or from `<file>.sha256`, recorded at its first download: delete the file (and the `.sha256`) to download again, after checking the vendor's checksum |
+| `X Y is not in the catalogue` | the product has no URL template: add a `[X Y]` section to `<root>/catalogue.ini` (section 3) |
 | download fails | `[build] proxy`; or put the file in `<root>/sources` by hand |
 | `needs about N GB` | free space in `[paths] tmp` or `[paths] root` |
 | a component shows `partial` | an install was interrupted: the next install removes and rebuilds it |

@@ -58,7 +58,7 @@ bin/etabli            entry point
 etabli/               Python package
 image/                base.ini (r1), packages.list (append-only), %post scripts
 etc/sites/            site configurations
-etc/catalogue.ini     compiler and library versions: URL, sha256, libraries
+etc/catalogue.ini     compiler and library versions: URL templates, pinned sha256, libraries
 recipes/              one bash recipe per component (steps: extract configure build install check)
 doc/                  guides, design, mpiauto example
 tests/                python3 -m unittest discover -s tests

@@ -127,4 +127,4 @@ packages, so your binaries keep working. A job uses the image that was current w
 | `error while loading shared libraries` under `etabli exec` | link with `$ETABLI_LDFLAGS`, or `module load` before running |
 | `error while loading shared libraries` outside `etabli exec` | binaries built in the image only run in the image |
 | my host aliases and settings are gone | put them in `~/.etabli/bashrc` |
-| a library or a version is missing | ask the administrators: new versions are added through the etabli catalogue |
+| a library or a version is missing | ask the administrators: most new versions can be installed without a new etabli release |

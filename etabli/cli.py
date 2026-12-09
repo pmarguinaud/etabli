@@ -73,18 +73,24 @@ def _cmd_debug(cfg, a):
 
 def _cmd_catalogue(cfg, a):
     from .catalogue import Catalogue
-    cat = Catalogue()
-    print('# %s' % cat.path)
-    for (n, v), e in sorted(cat.entries.items(), key=lambda x: (x[1].kind != 'compiler', x[0])):
-        what = e.kind if e.kind == 'compiler' else '%s lib' % e.scope
-        extra = ('libs: ' + ' '.join(e.libs)) if e.libs else (('requires: ' + ' '.join(e.requires)) if e.requires else '')
-        print('%-16s %-10s %-13s %s%s' % (n, v, what, extra, '' if e.sha256 else '  [no sha256]'))
+    cat = Catalogue(cfg)
+    for f in cat.files:
+        print('# %s' % f)
+    rows = [(e.kind, e.scope, n, v, e.libs, e.requires, '' if e.sha256 else '  [no sha256]')
+            for (n, v), e in cat.entries.items()]
+    for n, d in cat.templates().items():
+        rows.append((d.get('kind', ''), d.get('scope', 'compiler'), n, '*', d.get('libs', '').split(),
+                     d.get('requires', '').split(), '  [any version: %s]' % d['url']))
+    for kind, scope, n, v, libs, requires, note in sorted(rows, key=lambda r: (r[0] != 'compiler', r[2], r[3])):
+        what = kind if kind == 'compiler' else '%s lib' % scope
+        extra = ('libs: ' + ' '.join(libs)) if libs else (('requires: ' + ' '.join(requires)) if requires else '')
+        print('%-16s %-10s %-13s %s%s' % (n, v, what, extra, note))
 
 
 def _cmd_modules_refresh(cfg, a):
     from . import modules
     from .catalogue import Catalogue
-    modules.refresh(cfg, Catalogue(), a.label)
+    modules.refresh(cfg, Catalogue(cfg), a.label)
 
 
 def _cmd_host_module(cfg, a):

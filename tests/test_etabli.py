@@ -227,6 +227,101 @@ class TestCatalogue(unittest.TestCase):
             self.assertEqual(install._component_from_id(self.cat, cid).id, cid)
 
 
+class TestCatalogueFiles(TmpDir):
+
+    def write(self, name, text):
+        path = os.path.join(self.tmp, name)
+        with open(path, 'w') as f:
+            f.write(text)
+        return path
+
+    def test_template(self):
+        cat = catalogue.Catalogue()
+        e = cat.entry('nvhpc', '27.1')
+        self.assertFalse(e.pinned)
+        self.assertEqual(e.url, 'https://developer.download.nvidia.com/hpc-sdk/27.1/'
+                                'nvhpc_2027_271_Linux_x86_64_cuda_multi.tar.gz')
+        self.assertEqual(e.sha256, '')
+        self.assertEqual(e.extra()['ETABLI_CUDA'], '12.9')
+        self.assertEqual(cat.compiler('nvhpc', '27.1').id, 'compilers/nvhpc/27.1')
+        pinned = cat.entry('nvhpc', '26.9')
+        self.assertTrue(pinned.pinned)
+        self.assertEqual(pinned.file, 'nvhpc_2026_269_Linux_x86_64_cuda_multi.tar.gz')
+        self.assertEqual(cat.entry('netcdf-c', '4.9.4').file, 'netcdf-c-4.9.4.tar.gz')
+        self.assertIn('/v1_14/v1_14_7/', cat.entry('hdf5', '1.14.7').url)
+        self.assertIn('/v5.0/openmpi-5.0.8.', cat.entry('openmpi', '5.0.8').url)
+        self.assertIn('nvhpc', cat.templates())
+        self.assertNotIn('rocm', cat.templates())
+        with self.assertRaises(Die):
+            cat.entry('rocm', '25.0.0')       # no template: one section per version
+        with self.assertRaises(Die):
+            cat.entry('nvhpc', '../26.9')     # not a version
+        self.assertEqual(install._component_from_id(cat, 'libs/nvhpc-27.1/hdf5/1.14.6').id,
+                         'libs/nvhpc-27.1/hdf5/1.14.6')
+
+    def test_local_catalogue(self):
+        root = os.path.join(self.tmp, 'root')
+        os.makedirs(root)
+        self.write('root/catalogue.ini', '[nvhpc 27.1]\nsha256 = ABC\ncuda = 13.4\n\n'
+                                         '[rocm 25.0.0]\nkind = compiler\nurl = https://x/rocm-25.tar.bz2\n'
+                                         'libs = hdf5/1.14.6\n')
+        cfg = self.cfg('[paths]\nroot = %s\n' % root)
+        cat = catalogue.Catalogue(cfg)
+        self.assertEqual(cat.files[1], os.path.join(root, 'catalogue.ini'))
+        e = cat.entry('nvhpc', '27.1')
+        self.assertTrue(e.pinned)
+        self.assertEqual(e.sha256, 'abc')
+        self.assertEqual(e.extra()['ETABLI_CUDA'], '13.4')
+        self.assertEqual(e.extra()['ETABLI_SDK_MODULE'], 'nvhpc-hpcx-cuda12')   # from [nvhpc]
+        self.assertEqual(cat.entry('rocm', '25.0.0').file, 'rocm-25.tar.bz2')
+        self.assertEqual(cat.entry('nvhpc', '26.9').sha256[:8], 'd77c7a8f')    # shipped entries kept
+        # without a root, only the shipped catalogue
+        self.assertEqual(catalogue.Catalogue().files, [catalogue.CATALOGUE])
+
+    def test_etabli_catalogue_adds(self):
+        os.environ['ETABLI_CATALOGUE'] = self.write('extra.ini', '[hdf5 1.14.6]\nrecipe = /tmp/my-hdf5.sh\n')
+        e = catalogue.Catalogue().entry('hdf5', '1.14.6')
+        self.assertEqual(e.recipe, '/tmp/my-hdf5.sh')
+        self.assertEqual(e.sha256[:8], 'e4defbac')
+        os.environ['ETABLI_CATALOGUE'] = os.path.join(self.tmp, 'missing.ini')
+        with self.assertRaises(Die):
+            catalogue.Catalogue()
+
+    def test_errors(self):
+        os.environ['ETABLI_CATALOGUE'] = self.write('bad.ini', '[nvhpc]\nsha256 = abc\n')
+        with self.assertRaises(Die):
+            catalogue.Catalogue()
+        os.environ['ETABLI_CATALOGUE'] = self.write('bad2.ini', '[foo 1.0]\nkind = lib\nurl = https://x/${vers}.tgz\n')
+        with self.assertRaises(Die):
+            catalogue.Catalogue()
+
+    def test_sha256_recorded(self):
+        src = self.write('payload-1.0.tar.gz', 'first')
+        os.environ['ETABLI_CATALOGUE'] = self.write('t.ini', '[foo]\nkind = lib\nurl = file://%s/payload-${version}.tar.gz\n'
+                                                             'file = foo-${version}.tar.gz\n' % self.tmp)
+        cfg = self.cfg('[paths]\nroot = %s/root\n[build]\nproxy =\n' % self.tmp)
+        cat = catalogue.Catalogue(cfg)
+        e = cat.entry('foo', '1.0')
+        dest = install.fetch(cfg, e)
+        self.assertEqual(dest, os.path.join(self.tmp, 'root', 'sources', 'foo-1.0.tar.gz'))
+        record = dest + '.sha256'
+        got = read_text(record).split()
+        self.assertEqual(got, [e.checked_sha256, 'foo-1.0.tar.gz'])
+        self.assertEqual(install.fetch(cfg, catalogue.Catalogue(cfg).entry('foo', '1.0')), dest)   # matches
+        with open(dest, 'w') as f:
+            f.write('changed')
+        with self.assertRaises(Die):
+            install.fetch(cfg, catalogue.Catalogue(cfg).entry('foo', '1.0'))
+        # a pinned sha256 wins over the record
+        os.unlink(dest)
+        with open(src, 'w') as f:
+            f.write('second')
+        with self.assertRaises(Die):
+            install.fetch(cfg, catalogue.Catalogue(cfg).entry('foo', '1.0'))   # record says 'first'
+        os.unlink(record)
+        install.fetch(cfg, catalogue.Catalogue(cfg).entry('foo', '1.0'))
+        self.assertEqual(read_text(record).split()[0], install.sha256(dest))
+
 class TestModules(TmpDir):
 
     def test_modulefiles(self):

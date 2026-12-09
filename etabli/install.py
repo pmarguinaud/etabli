@@ -120,32 +120,35 @@ def _download(cfg, url, dest):
 
 
 def fetch(cfg, entry):
-    """Return the path of the entry's file in [paths] sources, downloading and checking it if needed."""
+    """Return the path of the entry's file in [paths] sources, downloading and checking it if needed.
+
+    The file is checked against the catalogue's sha256. Without one, the sha256 of the first copy is recorded
+    in <file>.sha256 next to it, and later uses (other labels, other compilers) must match it."""
     sources = cfg.get('paths', 'sources')
     os.makedirs(sources, exist_ok=True)
     dest = os.path.join(sources, entry.file)
+    record = dest + '.sha256'
+    expected, source = entry.sha256, 'the catalogue'
+    if not expected and os.path.isfile(record):
+        expected, source = read_text(record).split()[0].lower(), record
+    again = 'remove it' + ('' if expected == entry.sha256 else ' and %s' % record) + ' to download it again'
     if os.path.isfile(dest):
-        if entry.sha256:
-            got = sha256(dest)
-            if got != entry.sha256:
-                die('%s: sha256 %s, the catalogue says %s; remove the file to download it again'
-                    % (dest, got, entry.sha256))
-        else:
-            die('the catalogue has no sha256 for %s %s; %s has sha256 %s\n'
-                'check it against the vendor\'s, then add it to the catalogue'
-                % (entry.name, entry.version, dest, sha256(dest)))
-        return dest
-    part = _download(cfg, entry.url, dest)
-    got = sha256(part)
-    if not entry.sha256:
+        got = sha256(dest)
+        if expected and got != expected:
+            die('%s: sha256 %s, %s says %s; %s' % (dest, got, source, expected, again))
+    else:
+        part = _download(cfg, entry.url, dest)
+        got = sha256(part)
+        if expected and got != expected:
+            os.unlink(part)
+            die('%s: downloaded file has sha256 %s, %s says %s' % (entry.url, got, source, expected))
         os.replace(part, dest)
-        die('the catalogue has no sha256 for %s %s; the downloaded file %s has sha256 %s\n'
-            'check it against the vendor\'s, then add it to the catalogue'
-            % (entry.name, entry.version, dest, got))
-    if got != entry.sha256:
-        os.unlink(part)
-        die('%s: downloaded file has sha256 %s, the catalogue says %s' % (entry.url, got, entry.sha256))
-    os.replace(part, dest)
+    if not expected:
+        write_text(record, '%s  %s\n' % (got, entry.file))
+        warn('%s %s: no sha256 in the catalogue; recorded %s in %s\n'
+             '  compare it with the vendor\'s if one is published, and pin it in a [%s %s] section'
+             % (entry.name, entry.version, got, record, entry.name, entry.version))
+    entry.checked_sha256 = got
     return dest
 
 
@@ -314,7 +317,7 @@ class Build(object):
         c = self.comp
         e = c.entry
         rec = {
-            'component': c.id, 'module': c.module, 'url': e.url, 'file': e.file, 'sha256': e.sha256,
+            'component': c.id, 'module': c.module, 'url': e.url, 'file': e.file, 'sha256': getattr(e, 'checked_sha256', e.sha256),
             'label': self.lab.name, 'revision': image.rev_name(self.rev),
             'compiler': c.compiler.module if c.compiler else None,
             'requires': [r.id for r in c.requires],
@@ -491,7 +494,7 @@ def install_components(cfg, cat, lab, rev, img, comps, on_failure, verbose=False
 
 
 def compiler_add(cfg, name, version, label=None, libs=True, on_failure=None, verbose=False, resume=False):
-    cat = Catalogue()
+    cat = Catalogue(cfg)
     comp = cat.compiler(name, version)
     lab, rev, img = select(cfg, label)
     comps = [comp] + (cat.libs_of(comp) if libs else [])
@@ -500,7 +503,7 @@ def compiler_add(cfg, name, version, label=None, libs=True, on_failure=None, ver
 
 
 def libs_install(cfg, specs, only=None, label=None, on_failure=None, verbose=False, resume=False):
-    cat = Catalogue()
+    cat = Catalogue(cfg)
     lab, rev, img = select(cfg, label)
     comps = []
     for spec in specs:
@@ -611,7 +614,7 @@ def debug(cfg, what, label=None, mode='shell'):
     if len(found) > 1:
         die('%r matches several builds: %s' % (what, ', '.join('%s:%s' % f for f in found)))
     name, i = found[0]
-    cat = Catalogue()
+    cat = Catalogue(cfg)
     lab = image.Label(cfg, name)
     d = os.path.join(cfg.tmp(), 'build', name, i)
     meta = json.loads(read_text(os.path.join(d, '.etabli', 'info.json')))
