@@ -94,6 +94,11 @@ class Config(object):
             return self.p.get(section, key).strip()
         except (configparser.NoSectionError, configparser.NoOptionError):
             return default
+        except configparser.InterpolationMissingOptionError as e:
+            if e.reference.startswith('env:'):
+                die('configuration [%s] %s: environment variable %s is not set (raw value: %s)'
+                    % (section, key, e.reference[4:].upper(), self.p.get(section, key, raw=True)))
+            die('configuration [%s] %s: %s' % (section, key, e))
         except configparser.Error as e:
             die('configuration [%s] %s: %s' % (section, key, e))
 

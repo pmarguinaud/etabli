@@ -64,9 +64,29 @@ class TestConfig(TmpDir):
         self.assertRaises(Die, config.Config, 'no-such-site')
 
     def test_site_files_parse(self):
-        for site in config.site_files():
-            c = config.Config(site)
-            c.dump()
+        # variables some site files use, set by the site's login profile
+        site_env = {'HPCPERM': '/hpcperm/u', 'SCRATCH': '/scratch/u'}
+        saved = dict((k, os.environ.get(k)) for k in site_env)
+        os.environ.update(site_env)
+        try:
+            for site in config.site_files():
+                c = config.Config(site)
+                c.dump()
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    del os.environ[k]
+                else:
+                    os.environ[k] = v
+
+    def test_missing_env_variable(self):
+        saved = os.environ.pop('HPCPERM', None)
+        try:
+            with self.assertRaises(Die):
+                config.Config('ecmwf').get('paths', 'root')
+        finally:
+            if saved is not None:
+                os.environ['HPCPERM'] = saved
 
 
 class TestManifest(unittest.TestCase):

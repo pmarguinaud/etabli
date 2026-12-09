@@ -77,7 +77,7 @@ git clone --branch v1.0 https://github.com/pmarguinaud/etabli /opt/softs/etabli/
 # or unpack the release tarball there
 ```
 
-The site file (`etc/sites/belenos.ini`, `etc/sites/taranis.ini`) holds everything that depends on the machine. Defaults are in
+The site file (`etc/sites/belenos.ini`, `etc/sites/taranis.ini`, `etc/sites/ecmwf.ini`...) holds everything that depends on the machine. Defaults are in
 `etc/sites/default.ini`.
 
 ```ini
