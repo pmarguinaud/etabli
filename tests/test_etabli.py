@@ -428,6 +428,8 @@ class TestNative(TmpDir):
 
     def write_file(self, name, text):
         path = os.path.join(self.tmp, name)
+        if not os.path.isdir(os.path.dirname(path)):
+            os.makedirs(os.path.dirname(path))
         with open(path, 'w') as f:
             f.write(text)
         return path
@@ -509,17 +511,39 @@ class TestNative(TmpDir):
         self.assertIn('setenv ETABLI_TEST_ARG --config=%s/x.cfg\n' % self.tmp, modules.native_text(t2, 'lmod'))
         # written for a native label with Lmod
         cfg = self.cfg('[paths]\nroot = %s/root\ntmp = %s/tmp\n' % (self.tmp, self.tmp))
-        lmod_init = self.write_file('lmod.sh', 'module () { echo "Modules based on Lua: Version 8.7.53" >&2; }\n')
+        # a fake Lmod: `module load` of the modulefile sourcing the SDK's makes the changes the SDK's would
+        lmod_init = self.write_file('lmod.sh', r"""module ()
+{
+  case "$1" in
+    --version) echo "Modules based on Lua: Version 8.7.53" >&2 ;;
+    use) export MODULEPATH="$2${MODULEPATH:+:$MODULEPATH}" ;;
+    load) grep -q "^source .*/nvhpc-hpcx-cuda12/26.11$" "$MODULEPATH/$2" || return 1
+          [ "$LMOD_CACHED_LOADS" = no ] || return 1
+          echo noise; echo NOISE=1 >&2
+          export PATH=/sdk/hpcx/bin:/sdk/bin:$PATH NVHPC=/sdk _ModuleTable001_=x __LMOD_REF_COUNT_PATH=y
+          export LOADEDMODULES=hpcx:etabli-source/1 MODULEPATH=/sdk/hpcx/modulefiles:$MODULEPATH ;;
+    is-loaded) [ -n "$LOADEDMODULES" ] ;;
+  esac
+}
+""")
         native.init(cfg, 'l-native', lmod_init)
         lab = image.Label(cfg, 'l-native')
         cat = catalogue.Catalogue(cfg)
         nv = cat.compiler('nvhpc', '26.11')
+        sdk_module = os.path.join(install.prefix(lab, nv), 'modulefiles', 'nvhpc-hpcx-cuda12', '26.11')
+        with self.assertRaises(Die):
+            modules.write(cat, lab, nv)
+        self.write_file(sdk_module, '#%Module\n')
         modules.write(cat, lab, nv)
         text = read_text(modules.path(lab, nv))
         self.assertNotIn('prepend-path --duplicates', text)
+        self.assertNotIn('\nsource ', text)
+        self.assertIn('\n# what loading %s does, computed when this modulefile was written\n'
+                      'setenv NVHPC /sdk\nprepend-path PATH /sdk/hpcx/bin:/sdk/bin\n\n# default CUDA' % sdk_module, text)
         self.assertIn('\nprepend-path PATH $sdk/cuda/12.9/bin\n', text)
-        self.assertIn('\nsource $prefix/modulefiles/nvhpc-hpcx-cuda12/26.11\n', text)
-        self.assertIn('\nprepend-path PATH $sdk/cuda/12.9/bin\n', text)
+        # a modulefile that fails to load
+        with self.assertRaises(Die):
+            modules.native_text('source %s\n' % self.write_file('other', '#%Module\n'), 'lmod', lmod_init)
         nc = cat.libs_of(nv)[1]
         modules.write(cat, lab, nc)
         self.assertIn('depends-on nvhpc/26.11\ndepends-on hdf5/1.14.6\n', read_text(modules.path(lab, nc)))

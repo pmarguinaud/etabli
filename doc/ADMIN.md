@@ -399,7 +399,10 @@ The choice is written in `<label>/native.json`, with the system's name, glibc an
 The modulefiles are written for Environment Modules 5, and adapted when written for a native label: `source-sh` (Intel, MKL), which
 Environment Modules < 4.6 (Red Hat 8 has 4.5) and Lmod do not have, is replaced by the changes the script makes on this host;
 with Lmod, `prereq` becomes `depends-on` (Lmod does not load a prereq; with `depends-on`, `module load openmpi` loads `ucx`, as
-Environment Modules 5 does with `prereq`) and `prepend-path --duplicates` a plain `prepend-path`.
+Environment Modules 5 does with `prereq`), `prepend-path --duplicates` a plain `prepend-path`, and `source` of a modulefile (NVHPC's
+own, which loads HPC-X with `module use` then `module load hpcx`) the changes loading it makes on this host. Lmod with
+`LMOD_CACHED_LOADS=yes` (ECMWF) looks the modules up in its cache, which does not know a directory added during a load: `module
+load hpcx` fails there ("exist but cannot be loaded as requested").
 
 **Users** of a native label do not need etabli: with the host's module command,
 
@@ -412,5 +415,6 @@ or, on a host without a usable module command, `source <root>/<label>/tools/modu
 <label>` and `etabli exec --label <label> -- CMD` do this for them, on the host: no binds, no GPU option, the host's `~/.bashrc` in the
 shell.
 
-**Tested** on sxalgo1 (Ubuntu 24.04, no module command: Environment Modules built by etabli). The modulefiles were loaded with Lmod
-8.6 on a test tree. **Not tested yet**: a real install with Lmod (ECMWF) or with Environment Modules 4.5, runs on GPUs, runs across nodes.
+**Tested** on sxalgo1 (Ubuntu 24.04, no module command: Environment Modules built by etabli): Intel, ROCm, NVHPC, their libraries,
+MKL. On the ECMWF Atos HPC (Red Hat 8.10, Lmod 8.6.8): NVHPC and its libraries, an MPI + NetCDF program, an OpenACC build. **Not
+tested yet**: Environment Modules 4.5, runs on GPUs, runs across nodes.

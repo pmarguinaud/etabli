@@ -6,13 +6,16 @@
 
 The templates are written for Environment Modules 5. For a native label they are adapted to its module command
 (native_text): `source-sh` is replaced by what the script changes (Environment Modules < 4.6 and Lmod do not have it),
-and for Lmod, `prereq` becomes `depends-on` (Lmod does not load a prereq) and `prepend-path --duplicates` a plain
-prepend-path (Lmod moves a path prepended again to the front; it does not know --duplicates).
+and for Lmod, `prereq` becomes `depends-on` (Lmod does not load a prereq), `prepend-path --duplicates` a plain
+prepend-path (Lmod moves a path prepended again to the front; it does not know --duplicates), and `source` of a modulefile
+the changes loading it makes (module_source_text).
 """
 
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 
 from . import __version__
 from .util import CODE_DIR, die, info, write_text
@@ -136,15 +139,19 @@ def _tcl_word(v):
 
 def _env_of(script, args=()):
     """The environment of a clean bash before and after sourcing script with args: (before, after)."""
+    return _env_around('', 'source %s' % ' '.join(_sh_quote(a) for a in [script] + list(args)), script)
+
+
+def _env_around(prelude, action, what):
+    """The environment of a clean bash, after prelude, before and after action: (before, after)."""
     from .runtime import Native
     sep = '\0--etabli--\0'
-    cmd = "env -0; printf '\\0--etabli--\\0'; source %s > /dev/null 2>&1; env -0" % ' '.join(
-        _sh_quote(a) for a in [script] + list(args))
+    cmd = "%s\nenv -0; printf '\\0--etabli--\\0'; { %s; } > /dev/null 2>&1 || exit 3; env -0" % (prelude, action)
     p = subprocess.run(['bash', '-c', cmd], stdout=subprocess.PIPE, stdin=subprocess.DEVNULL,
                        env=Native(None).host_env(clean=True))
     out = p.stdout.decode('utf-8', 'replace')
-    if sep not in out:
-        die('cannot source %s' % script)
+    if (sep not in out) or (p.returncode == 3):
+        die('cannot evaluate %s' % what)
     a, b = out.split(sep, 1)
 
     def parse(t):
@@ -166,8 +173,41 @@ def source_sh_text(script, args=()):
     if not os.path.isfile(script):
         die('source-sh: no such script %s' % script)
     before, after = _env_of(script, args)
-    lines = ['# what `source-sh bash %s` does, computed when this modulefile was written'
-             % ' '.join([script] + list(args))]
+    return _diff_text('# what `source-sh bash %s` does, computed when this modulefile was written'
+                      % ' '.join([script] + list(args)), before, after)
+
+
+# variables the module command keeps for itself
+_MODULE_STATE = re.compile(r'^(_ModuleTable\d*_|__LMOD_|LMOD_|__MODULES_|_LMFILES_$|LOADEDMODULES$|MODULEPATH$)')
+
+
+def module_source_text(path, init):
+    """Modulefile commands doing what loading the modulefile path does to the environment, with the module command
+    initialised by init. For Lmod, instead of `source path`: if path loads other modules from directories it adds
+    with `module use`, Lmod does not find them when it looks modules up in its cache (LMOD_CACHED_LOADS=yes, ECMWF)."""
+    if not os.path.isfile(path):
+        die('source: no such modulefile %s' % path)
+    d = tempfile.mkdtemp(prefix='etabli-module-')
+    try:
+        os.mkdir(os.path.join(d, 'etabli-source'))
+        with open(os.path.join(d, 'etabli-source', '1'), 'w') as f:
+            f.write('#%%Module\nsource %s\n' % _tcl_word(path))
+        prelude = 'source %s > /dev/null 2>&1; export LMOD_CACHED_LOADS=no; unset MODULEPATH; module use %s' % (
+            _sh_quote(init), _sh_quote(d))
+        before, after = _env_around(prelude, 'module load etabli-source/1 && module is-loaded etabli-source/1',
+                                    'modulefile %s' % path)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    for env in (before, after):
+        for k in list(env):
+            if _MODULE_STATE.search(k):
+                del env[k]
+    return _diff_text('# what loading %s does, computed when this modulefile was written' % path, before, after)
+
+
+def _diff_text(comment, before, after):
+    """Modulefile commands taking the environment from before to after."""
+    lines = [comment]
     for k in sorted(set(before) | set(after)):
         if k in _IGNORED or k.startswith('BASH_FUNC_'):
             continue
@@ -187,8 +227,9 @@ def source_sh_text(script, args=()):
     return '\n'.join(lines)
 
 
-def native_text(text, kind):
-    """Adapt a modulefile written for Environment Modules 5 to the module command of a native label."""
+def native_text(text, kind, init=None):
+    """Adapt a modulefile written for Environment Modules 5 to the module command of a native label (kind, initialised
+    by init)."""
     prefix = None
     out = []
     for line in text.split('\n'):
@@ -201,6 +242,13 @@ def native_text(text, kind):
             if '$' in script + args:
                 die('source-sh: cannot resolve %s' % line)
             out.append(source_sh_text(script, args.split()))
+            continue
+        m = re.match(r'^source (\S+)\s*$', line)
+        if m and (kind == 'lmod'):
+            path = m.group(1).replace('$prefix', prefix or '$prefix')
+            if '$' in path:
+                die('source: cannot resolve %s' % line)
+            out.append(module_source_text(path, init))
             continue
         if kind == 'lmod':
             line = re.sub(r'^prereq ', 'depends-on ', line)
@@ -216,7 +264,7 @@ def write(cat, lab, comp):
     else:
         text = lib_text(lab, comp, prefix)
     if lab.native:
-        text = native_text(text, lab.native_info()['modules']['kind'])
+        text = native_text(text, lab.native_info()['modules']['kind'], lab.modules_init())
     p = path(lab, comp)
     os.makedirs(os.path.dirname(p), exist_ok=True)
     write_text(p, text, 0o644)
