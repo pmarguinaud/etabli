@@ -35,6 +35,14 @@ class TmpDir(unittest.TestCase):
                     os.chmod(p, 0o644)
         shutil.rmtree(self.tmp)
 
+    def write_file(self, name, text):
+        path = os.path.join(self.tmp, name)
+        if not os.path.isdir(os.path.dirname(path)):
+            os.makedirs(os.path.dirname(path))
+        with open(path, 'w') as f:
+            f.write(text)
+        return path
+
     def cfg(self, text, site='laptop'):
         path = os.path.join(self.tmp, 'user.ini')
         with open(path, 'w') as f:
@@ -388,6 +396,43 @@ class TestCatalogueFiles(TmpDir):
             server.shutdown()
             server.server_close()
 
+class TestTrees(TmpDir):
+
+    def tree(self):
+        top = os.path.join(self.tmp, 'tree')
+        for d in ('a/b', 'c'):
+            os.makedirs(os.path.join(top, d))
+        for f in ('a/b/f', 'c/g', 'h'):
+            self.write_file(os.path.join('tree', f), 'x')
+        outside = self.write_file('outside', 'x')
+        os.symlink(outside, os.path.join(top, 'a', 'link'))
+        return top, outside
+
+    def test_make_read_only(self):
+        top, outside = self.tree()
+        install.make_read_only(top)
+        for d, dirs, files in os.walk(top):
+            for n in dirs + files:
+                p = os.path.join(d, n)
+                if not os.path.islink(p):
+                    self.assertEqual(os.stat(p).st_mode & 0o222, 0, p)
+        self.assertEqual(os.stat(top).st_mode & 0o222, 0)
+        self.assertTrue(os.access(outside, os.W_OK))   # the target of a symbolic link is left alone
+        install.remove_tree(top)
+        self.assertFalse(os.path.lexists(top))
+        self.assertTrue(os.path.isfile(outside))
+
+    def test_remove_tree_unreadable_directory(self):
+        top, outside = self.tree()
+        os.chmod(os.path.join(top, 'a', 'b'), 0)
+        os.chmod(os.path.join(top, 'c'), 0o500)
+        install.remove_tree(top)
+        self.assertFalse(os.path.lexists(top))
+        install.remove_tree(top)                       # nothing to remove: no error
+        install.remove_tree(outside)                   # a file
+        self.assertFalse(os.path.lexists(outside))
+
+
 class TestModules(TmpDir):
 
     def test_modulefiles(self):
@@ -429,14 +474,6 @@ class TestNative(TmpDir):
         return self.write_file('init-%s.sh' % version,
                                'module () { [ "$1" = --version ] && echo "Modules Release %s (2026-01-01)" >&2; '
                                'return 0; }\n' % version)
-
-    def write_file(self, name, text):
-        path = os.path.join(self.tmp, name)
-        if not os.path.isdir(os.path.dirname(path)):
-            os.makedirs(os.path.dirname(path))
-        with open(path, 'w') as f:
-            f.write(text)
-        return path
 
     def test_module_version(self):
         self.assertEqual(native.module_version(self.fake_modules('5.7.0')), ('envmodules', '5.7.0'))

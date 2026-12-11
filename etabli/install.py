@@ -59,13 +59,38 @@ def build_dir(cfg, lab, comp_id):
     return os.path.join(cfg.tmp(), 'build', lab.name, comp_id)
 
 
+# chmod processes running at once: on a parallel file system (Lustre), each change waits for the metadata server
+CHMOD_JOBS = 8
+
+
+def _chmod_found(path, find_args, mode):
+    """chmod mode the files that `find path find_args` lists, CHMOD_JOBS chmod at a time; True if all went well."""
+    find = subprocess.Popen(['find', path] + find_args + ['-print0'], stdout=subprocess.PIPE)
+    rc = subprocess.call(['xargs', '-0', '-r', '-P', str(CHMOD_JOBS), '-n', '256', 'chmod', mode], stdin=find.stdout)
+    find.stdout.close()
+    return (find.wait() == 0) and (rc == 0)
+
+
+def make_read_only(path):
+    """chmod -R a-w, only for what has a write bit, in parallel."""
+    if not _chmod_found(path, ['!', '-type', 'l', '-perm', '/222'], 'a-w'):
+        subprocess.call(['chmod', '-R', 'a-w', path])
+
+
 def remove_tree(path):
     """rm -rf, also for read-only trees."""
     if not os.path.lexists(path):
         return
     if os.path.isdir(path) and not os.path.islink(path):
-        subprocess.call(['chmod', '-R', 'u+w', path])
-        shutil.rmtree(path)
+        # deleting a file needs write permission on its directory, not on the file: directories only, and only those
+        # that lack it (none, usually, in a build directory)
+        _chmod_found(path, ['-type', 'd', '!', '-perm', '-u+w'], 'u+w')
+        try:
+            shutil.rmtree(path)
+        except OSError:
+            # a directory etabli could not read or enter
+            subprocess.call(['chmod', '-R', 'u+rwx', path])
+            shutil.rmtree(path)
     else:
         os.unlink(path)
 
@@ -386,7 +411,7 @@ class Build(object):
             subprocess.call(['chgrp', '-R', group, self.prefix])
         write_text(os.path.join(self.prefix, MARKER), json.dumps(rec, indent=1) + '\n')
         # installed trees are read-only: nothing changes them by mistake
-        subprocess.call(['chmod', '-R', 'a-w', self.prefix])
+        make_read_only(self.prefix)
         remove_tree(self.dir)
         _remove_empty_parents(self.dir, self.cfg.tmp())
         info('%s: installed' % c.id)

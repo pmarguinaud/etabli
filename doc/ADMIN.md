@@ -158,7 +158,10 @@ What happens, for each component, in order:
 4. the **modulefile** is written;
 5. the `check` step loads the module and compiles and runs small C, Fortran and MPI programs;
 6. the component is **marked installed** (`<prefix>/.etabli.json`, with the build log in `<prefix>/.etabli.log`), made read-only,
-   and its build directory is removed.
+   and its build directory is removed. On a parallel file system (Lustre) each permission change or deletion waits for the
+   metadata server: etabli runs 8 `chmod` at a time, and before deleting changes only the directories that are not writable. On
+   ECMWF's `$SCRATCH` (5,000 files): read-only 55 s → 7 s, deletion 36 s → 2 s. NVHPC (46,000 files) and ROCm (39,000) still take
+   a while.
 
 Useful variants:
 
