@@ -214,7 +214,7 @@ class TestBinds(TmpDir):
 
     def test_label_home(self):
         home = os.path.join(self.tmp, 'home')
-        root = os.path.join(home, 'root')          # a root in the home: mounted, with a mount point in ~/<label>
+        root = os.path.join(home, 'root')          # a root in the home: mounted, with a mount point in the home
         for d in ('.ssh', 'proj/sub', 'other'):
             os.makedirs(os.path.join(home, d))
         self.write_file('home/.gitconfig', '[user]\n')
@@ -225,34 +225,65 @@ class TestBinds(TmpDir):
         c = self.cfg('[paths]\nroot = %s\n' % root)
         lab = image.Label(c, 'lab')
         lab_home = os.path.join(home, 'lab')
+        backing = os.path.join(lab_home, '.etabli', 'home')
+        # mount points left in ~/<label> by an earlier etabli: empty, so the home's .ssh and .gitconfig are used
+        os.makedirs(os.path.join(lab_home, '.ssh'))
+        self.write_file('home/lab/.gitconfig', '')
         cwd = os.getcwd()
         try:
             os.chdir(os.path.join(home, 'proj', 'sub'))
-            h, lh, specs, pwd = run.label_home(c, lab)
-            self.assertEqual((h, lh), (home, lab_home))
+            h, lh, b, specs, pwd = run.label_home(c, lab)
+            self.assertEqual((h, lh, b), (home, lab_home, backing))
             self.assertIn('lab containers', read_text(os.path.join(lab_home, '.bashrc')))
-            self.assertIn('%s:%s' % (lab_home, lab_home), specs)
+            self.assertIn('%s:%s' % (lab_home, lab_home), specs)                       # ~/<label> in place
+            self.assertIn('%s/.bashrc:%s/.bashrc' % (lab_home, home), specs)            # its dotfiles in the home
             self.assertIn('%s/.ssh:%s/.ssh' % (home, home), specs)
             self.assertIn('%s/.gitconfig:%s/.gitconfig' % (home, home), specs)
+            self.assertFalse(any('%s/.ssh:' % lab_home in x for x in specs))
+            self.assertFalse(any(x.startswith('%s/.etabli' % lab_home) for x in specs))
             self.assertFalse(any('.netrc' in x for x in specs))       # not in the home: skipped
             self.assertFalse(any('/proj' in x for x in specs))        # hidden
             self.assertEqual(pwd, home)                               # the current directory is hidden
-            self.assertTrue(os.path.isdir(os.path.join(lab_home, '.ssh')))       # mount points
-            self.assertTrue(os.path.isfile(os.path.join(lab_home, '.gitconfig')))
-            self.assertTrue(os.path.isdir(os.path.join(lab_home, 'root')))
+            # mount points: in the backing directory, none in ~/<label>
+            for n in ('lab', '.ssh', 'root'):
+                self.assertTrue(os.path.isdir(os.path.join(backing, n)), n)
+            for n in ('.bashrc', '.gitconfig'):
+                self.assertTrue(os.path.isfile(os.path.join(backing, n)), n)
+            self.assertFalse(os.path.lexists(os.path.join(lab_home, 'lab')))
+            self.assertFalse(os.path.lexists(os.path.join(lab_home, 'root')))
+            # a dotfile made in the home by a container: moved into ~/<label>, then bound from there
+            self.write_file('home/lab/.etabli/home/.cache/x', 'x')
+            self.write_file('home/lab/.etabli/home/notes', 'x')        # not a dotfile: stays
+            h, lh, b, specs, pwd = run.label_home(c, lab)
+            self.assertEqual(read_text(os.path.join(lab_home, '.cache', 'x')), 'x')
+            self.assertIn('%s/.cache:%s/.cache' % (lab_home, home), specs)
+            self.assertTrue(os.path.isdir(os.path.join(backing, '.cache')))            # now a mount point
+            self.assertEqual(os.listdir(os.path.join(backing, '.cache')), [])
+            self.assertTrue(os.path.isfile(os.path.join(backing, 'notes')))
+            # ~/<label>'s own .gitconfig wins over the home's
+            self.write_file('home/lab/.gitconfig', '[user]\nname = lab\n')
+            h, lh, b, specs, pwd = run.label_home(c, lab)
+            self.assertIn('%s/.gitconfig:%s/.gitconfig' % (lab_home, home), specs)
+            self.assertNotIn('%s/.gitconfig:%s/.gitconfig' % (home, home), specs)
+            # a mount point no longer used: removed, not moved into ~/<label>
+            os.rename(os.path.join(home, '.ssh'), os.path.join(home, 'ssh.old'))
+            os.rmdir(os.path.join(lab_home, '.ssh'))
+            h, lh, b, specs, pwd = run.label_home(c, lab)
+            self.assertFalse(os.path.lexists(os.path.join(backing, '.ssh')))
+            self.assertFalse(os.path.lexists(os.path.join(lab_home, '.ssh')))
             # the user keeps proj: mounted, and the current directory is kept
             self.write_file('home/lab/.etabli-keep', '# mine\nproj\n')
-            h, lh, specs, pwd = run.label_home(c, lab)
+            h, lh, b, specs, pwd = run.label_home(c, lab)
             self.assertIn('%s/proj:%s/proj' % (home, home), specs)
             self.assertEqual(pwd, os.path.join(home, 'proj', 'sub'))
             # in ~/<label>: the same path
             os.chdir(lab_home)
-            self.assertEqual(run.label_home(c, lab)[3], lab_home)
+            self.assertEqual(run.label_home(c, lab)[4], lab_home)
             # the command: --home, and etabli exec through bash
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 run.exec_(c, ['true'], print_only=True)
-            self.assertIn("--home %s:%s" % (lab_home, home), out.getvalue())
+            self.assertIn("--home %s:%s" % (backing, home), out.getvalue())
             self.assertIn("ETABLI_HOME_LABEL=%s" % lab_home, out.getvalue())
             self.assertIn("bash -c 'exec \"$@\"' etabli true", out.getvalue())
         finally:
@@ -277,14 +308,14 @@ class TestBinds(TmpDir):
         cwd = os.getcwd()
         try:
             os.chdir(real)
-            h, lh, specs, pwd = run.label_home(c, lab, homes=[home, real])
+            h, lh, b, specs, pwd = run.label_home(c, lab, homes=[home, real])
         finally:
             os.chdir(cwd)
         self.assertEqual((h, lh, pwd), (home, lab_home, home))
         for p in (home, real):
             self.assertIn('%s:%s/n' % (lab_home, p), specs)
             self.assertIn('%s/.ssh:%s/.ssh' % (real, p), specs)
-        self.assertTrue(os.path.isdir(os.path.join(lab_home, '.ssh')))
+        self.assertTrue(os.path.isdir(os.path.join(lab_home, '.etabli', 'home', '.ssh')))
 
     def test_host_root(self):
         top = os.path.join(self.tmp, 'top')
@@ -335,7 +366,7 @@ class TestBinds(TmpDir):
         o = out.getvalue()
         self.assertIn('APPTAINERENV_ETABLI_HOME_LABEL=%s/n' % home, o)
         # the host's directories, then the home
-        self.assertRegex(o, r'%s exec --no-home --no-mount cwd( --bind /[^/ ]+)* --bind %s/n:%s ' % (fake, home, home))
+        self.assertRegex(o, r'%s exec --no-home --no-mount cwd( --bind /[^/ ]+)* --bind %s/n/.etabli/home:%s ' % (fake, home, home))
         self.assertIn(' --bind /usr ', o)
         self.assertRegex(o, r"%s/n/host-root/host-root-[0-9a-f]{12}\.sif bash -c 'exec \"\$@\"' etabli true" % root)
         # without Apptainer: on the host, as with home = host
@@ -687,7 +718,7 @@ class TestNative(TmpDir):
         b = install.Build(cfg, cat, lab, cat.core_lib('ucx', '1.17.0'), None, None)
         a = ' '.join(b.argv(['true']))
         self.assertTrue(a.startswith('%s exec --no-home --no-mount cwd --cleanenv --bind /' % fake), a)
-        for spec in ('%s/test-native:%s' % (home, home), '%s/.ssh:%s/.ssh' % (home, home), '%s/tmp' % self.tmp):
+        for spec in ('%s/test-native/.etabli/home:%s' % (home, home), '%s/.ssh:%s/.ssh' % (home, home), '%s/tmp' % self.tmp):
             self.assertIn(' --bind %s ' % spec, a)
         self.assertRegex(a, r'/host-root/host-root-[0-9a-f]{12}\.sif true$')
         self.assertIn('APPTAINERENV_USER', b.rt.host_env(container=b.container_env(), clean=True))

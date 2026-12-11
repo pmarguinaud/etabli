@@ -145,14 +145,15 @@ class HostRoot(Apptainer):
         # image: none, the skeleton is the image; home: required (the skeleton's /home is empty); GPUs: the host's
         # /dev and libraries
         from .native import host_root
-        lab_home, path = home
-        caches = [os.path.join(self.lab.dir, 'host-root'), os.path.join(lab_home, '.etabli')]
+        backing, path = home
+        caches = [os.path.join(self.lab.dir, 'host-root'),
+                  os.path.join(os.path.realpath(os.path.expanduser('~')), self.lab.name, '.etabli')]
         sif, system = host_root(self, caches)
         cmd = [self.command, 'shell' if shell else 'exec', '--no-home', '--no-mount', 'cwd']
         if cleanenv:
             cmd.append('--cleanenv')
         # the home: a bind, before those in it (--home is mounted after the binds, over them)
-        for b in system + ['%s:%s' % (lab_home, h) for h in self.home_paths(path)] + list(binds):
+        for b in system + ['%s:%s' % (backing, h) for h in self.home_paths(path)] + list(binds):
             cmd += ['--bind', b]
         if pwd:
             cmd += ['--pwd', pwd]

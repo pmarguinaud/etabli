@@ -68,27 +68,31 @@ Everything else on the host (its `/usr`, its modules, its compilers) is **not** 
 
 ### Your home in the image
 
-Each image has its own home, kept apart from the host's: **`~/<label>`** on the host, for example `~/ubuntu-26.04-20260610`
-(created the first time you use the image). In the container, `$HOME` keeps its value, but shows `~/<label>`:
+Each image has its own directory in your home, kept apart from the rest: **`~/<label>`** on the host, for example
+`~/ubuntu-26.04-20260610` (created the first time you use the image). In the container, `$HOME` keeps its value, and shows only:
 
 | in the container | on the host |
 |---|---|
-| `~` (`$HOME`) and everything the image writes there: `~/.bashrc`, `~/.local`, `~/.cache`, history... | `~/<label>` |
-| `~/<label>`, at its usual path | `~/<label>` (the same directory) |
-| `~/.ssh`, `~/.gitconfig`, `~/.netrc`, `~/.Xauthority` (when they exist) | your own |
+| `~/<label>`, at its usual path, all of it | `~/<label>` |
+| `~/.bashrc`, `~/.cache`, `~/.local`..., every dotfile of `~/<label>` | `~/<label>/.bashrc`, `~/<label>/.cache`... |
+| `~/.ssh`, `~/.gitconfig`, `~/.netrc`, `~/.Xauthority` (when they exist) | your own (unless `~/<label>` has its own) |
 | the rest of your home | hidden |
 
-So the host's dotfiles do not disturb the image (a `~/.local` or a `~/.bashrc` written for the host system), and what you install
-in the image (`pip install --user`, caches) stays in `~/<label>`. A path under `~/<label>` is the same on the host and in the
-container: work there, or outside your home (`/scratch`).
+So the host's dotfiles do not disturb the image (a `~/.local` or a `~/.bashrc` written for the host system), and what the image
+writes in your home (`pip install --user`, caches, history) ends up in `~/<label>`. A path under `~/<label>` is the same on the host
+and in the container: work there, or outside your home (`/scratch`).
 
+* A dotfile that a program creates in the container's home (a first `~/.cache`) is kept in `~/<label>/.etabli/home`, and moved
+  into `~/<label>` at the next start, to be shown from there.
+* A dotfile shown from `~/<label>` is mounted: a program that replaces it by renaming a new copy over it fails there ("Device or
+  resource busy"), for example `git config --global` or `sed -i ~/.bashrc`. Edit those files on the host, or in `~/<label>/...`.
 * To keep other entries of your home, list them, one per line, in `~/<label>/.etabli-keep` (for example `src` or `bin`).
 * Started from a hidden directory, `etabli shell` and `etabli exec` start in `$HOME` instead, with a warning.
-* Each kept entry needs an empty mount point in `~/<label>`: etabli creates it (you will see an empty `~/<label>/.ssh` on the host,
-  and an empty `~/<label>/<label>`).
+* `~/<label>/.etabli` is etabli's: the container's home (`home`, with empty mount points) and, for a native label, maybe a
+  skeleton of the host.
 * Your administrators may turn this off (`[run] home = host` in the site file): then the container sees your whole home.
-* Without an image (a *native* label, as at ECMWF), the same applies: `etabli shell` and `exec` run the host's system in Apptainer,
-  with `~/<label>` as your home. Each `etabli exec` takes a couple of seconds more.
+* Without an image (a *native* label, as at ECMWF), the same applies: `etabli shell` and `exec` run the host's system in Apptainer.
+  Each `etabli exec` takes a couple of seconds more.
 
 ### Personal settings
 

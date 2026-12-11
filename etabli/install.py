@@ -361,8 +361,8 @@ class Build(object):
             # the label's home, as in shell and exec (no ~/.cache, ~/.local... of the user's home)
             path = os.path.abspath(os.path.expanduser('~'))
             lab_home = run.label_home_dir(self.lab)
-            specs = run.home_specs(self.cfg, self.lab, lab_home, specs, self.rt.home_paths(path))
-            home = (lab_home, path)
+            backing, specs = run.home_specs(self.cfg, self.lab, lab_home, specs, self.rt.home_paths(path))
+            home = (backing, path)
         return self.rt.exec_argv(self.image, inner, binds=specs, pwd=pwd or self.dir, cleanenv=True, home=home)
 
     # running ----------------------------------------------------------------

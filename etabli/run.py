@@ -110,56 +110,134 @@ def label_home_dir(lab):
     if new:
         warn('%s created: the home of %s containers (its .bashrc is read by etabli shell and exec)'
              % (lab_home, lab.name))
+    # the mount point of ~/<label> in itself, made by etabli before the home became .etabli/home
+    old = os.path.join(lab_home, lab.name)
+    if os.path.isdir(old) and not os.path.islink(old) and not os.listdir(old):
+        os.rmdir(old)
     return lab_home
 
 
+def _empty(path):
+    """An empty directory or file: a mount point (left by an earlier etabli), not the user's."""
+    if os.path.islink(path):
+        return False
+    if os.path.isdir(path):
+        return not os.listdir(path)
+    return os.path.isfile(path) and (os.path.getsize(path) == 0)
+
+
+def _mount_point(point, src, made):
+    """An empty directory or file at point, for a bind of src; made: the top-level names created."""
+    if os.path.lexists(point):
+        if (os.path.isdir(point) == os.path.isdir(src)) or (not _empty(point)):
+            return
+        if os.path.isdir(point):
+            os.rmdir(point)
+        else:
+            os.unlink(point)
+    if os.path.isdir(src):
+        os.makedirs(point, 0o700)
+    else:
+        if not os.path.isdir(os.path.dirname(point)):
+            os.makedirs(os.path.dirname(point), 0o700)
+        open(point, 'a').close()
+    made.add(point)
+
+
 def home_specs(cfg, lab, lab_home, specs, homes):
-    """The binds with home = label: ~/<label> at its own path, the kept entries of the home, then specs. homes: the
-    paths of the home in the container (rt.home_paths). A bind to a path in the home needs a mount point in
-    ~/<label>: it is created there, empty."""
+    """The container's home with home = label: (backing directory, bind specs). homes: the paths of the home in the
+    container (rt.home_paths).
+
+    The home is <label home>/.etabli/home (the backing directory), with on it: the label home at its own path, its
+    dotfiles (~/<label>/.bashrc is ~/.bashrc), the kept entries of the home (a dotfile of the label wins, unless empty),
+    then specs. A dotfile created in the home by a container is moved into the label home at the next start, to be
+    bound from there. A bind needs a mount point: created empty, in the backing directory (or the label home), and
+    recorded, so that it is not taken for the user's when it is no longer used."""
+    import fcntl
     real = os.path.realpath(os.path.expanduser('~'))
-    out = ['%s:%s' % (lab_home, os.path.join(h, lab.name)) for h in homes]
-    for n in home_keep(cfg, lab_home):
-        src = os.path.join(real, n)
-        if os.path.exists(src):
-            out += ['%s:%s' % (os.path.realpath(src), os.path.join(h, n)) for h in homes]
-    out += list(specs)
-    for spec in out:
-        parts = spec.split(':')
-        src, dest = parts[0], (parts[1] if len(parts) > 1 else parts[0])
-        for h in homes + [real]:
-            if (not is_under(dest, h)) or (dest == h) or is_under(dest, os.path.join(h, lab.name)):
+    meta = os.path.join(lab_home, '.etabli')
+    backing = os.path.join(meta, 'home')
+    record = os.path.join(meta, 'home-mounts')
+    if not os.path.isdir(backing):
+        os.makedirs(backing, 0o700)
+    with open(os.path.join(meta, '.home-lock'), 'w') as lock:
+        # the ranks of a job may all start here
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        made = set()
+        if os.path.isfile(record):
+            with open(record) as f:
+                made = set(ln.rstrip('\n') for ln in f if ln.strip())
+        keep = home_keep(cfg, lab_home)
+        # dotfiles created in the home by a container: into the label home
+        for n in sorted(os.listdir(backing)):
+            p = os.path.join(backing, n)
+            if (not n.startswith('.')) or (p in made) or (n in keep):
                 continue
-            point = os.path.join(lab_home, os.path.relpath(dest, h))
-            if os.path.lexists(point):
+            if os.path.lexists(os.path.join(lab_home, n)):
+                warn('%s: also in %s, which is used' % (p, lab_home))
                 continue
-            if os.path.isdir(src):
-                os.makedirs(point, 0o700)
-            else:
-                if not os.path.isdir(os.path.dirname(point)):
-                    os.makedirs(os.path.dirname(point), 0o700)
-                open(point, 'a').close()
-    return out
+            os.rename(p, os.path.join(lab_home, n))
+        out = ['%s:%s' % (lab_home, os.path.join(h, lab.name)) for h in homes]
+        mine = set()
+        for n in sorted(os.listdir(lab_home)):
+            p = os.path.join(lab_home, n)
+            if n.startswith('.') and (n != '.etabli') and os.path.exists(p) and not ((n in keep) and _empty(p)):
+                mine.add(n)
+                out += ['%s:%s' % (p, os.path.join(h, n)) for h in homes]
+        for n in keep:
+            src = os.path.join(real, n)
+            if (n.split('/')[0] not in mine) and os.path.exists(src):
+                out += ['%s:%s' % (os.path.realpath(src), os.path.join(h, n)) for h in homes]
+        out += list(specs)
+        used = set()
+        for spec in out:
+            parts = spec.split(':')
+            src, dest = parts[0], (parts[1] if len(parts) > 1 else parts[0])
+            for h in homes + [real]:
+                if (not is_under(dest, h)) or (dest == h):
+                    continue
+                inside = os.path.join(h, lab.name)
+                if dest == inside:
+                    point = os.path.join(backing, lab.name)
+                elif is_under(dest, inside):
+                    point = os.path.join(lab_home, os.path.relpath(dest, inside))
+                else:
+                    point = os.path.join(backing, os.path.relpath(dest, h))
+                used.add(point)
+                _mount_point(point, src, made)
+        # mount points no longer used, still empty: removed
+        for p in sorted(made - used, reverse=True):
+            if os.path.lexists(p) and _empty(p):
+                if os.path.isdir(p):
+                    os.rmdir(p)
+                else:
+                    os.unlink(p)
+            if not os.path.lexists(p):
+                made.discard(p)
+        with open(record + '.tmp', 'w') as f:
+            f.write(''.join(p + '\n' for p in sorted(made)))
+        os.rename(record + '.tmp', record)
+    return backing, out
 
 
 def label_home(cfg, lab, extra_binds=(), homes=None):
-    """shell and exec with home = label: (home, label home, bind specs, pwd). The container sees ~/<label> as its home
-    (so ~/.bashrc is ~/<label>/.bashrc), ~/<label> at its own path, the kept entries of the home, and none of the rest;
+    """shell and exec with home = label: (home, label home, backing directory, bind specs, pwd). The container sees
+    ~/<label> at its own path, its dotfiles in the home, the kept entries of the home, and none of the rest (home_specs);
     a current directory in the hidden part: the home, with a warning."""
     home = os.path.abspath(os.path.expanduser('~'))
     real = os.path.realpath(home)
     homes = homes or [home]
     lab_home = label_home_dir(lab)
-    specs = home_specs(cfg, lab, lab_home, binds(cfg, extra_binds, home_label=lab_home), homes)
+    backing, specs = home_specs(cfg, lab, lab_home, binds(cfg, extra_binds, home_label=lab_home), homes)
     cwd = os.getcwd()
     pwd = cwd
     shown = [s.split(':')[1] if ':' in s else s for s in specs]
     if any(is_under(cwd, h) for h in homes + [real]) and not any(is_under(cwd, d) for d in shown):
         pwd = home
         if cwd not in (home, real):
-            warn('%s is hidden in %s containers (home = label in [run]): starting in %s, that is %s'
-                 % (cwd, lab.name, home, lab_home))
-    return home, lab_home, specs, pwd
+            warn('%s is hidden in %s containers (home = label in [run]): starting in %s'
+                 % (cwd, lab.name, home))
+    return home, lab_home, backing, specs, pwd
 
 
 def gpu_wanted(cfg):
@@ -196,12 +274,12 @@ def _launch(cfg, argv, label, revision, extra_binds, print_only, is_shell=False)
         cmd = rt.exec_argv(path, argv)
     elif runtime.home_mode(cfg) == 'label':
         home = os.path.abspath(os.path.expanduser('~'))
-        home, lab_home, specs, pwd = label_home(cfg, lab, extra_binds, rt.home_paths(home))
+        home, lab_home, backing, specs, pwd = label_home(cfg, lab, extra_binds, rt.home_paths(home))
         container_env['ETABLI_HOME_LABEL'] = lab_home
         if not is_shell:
             # etabli exec: through bash, which reads the label's ~/.bashrc (bash_env.sh)
             argv = ['bash', '-c', 'exec "$@"', 'etabli'] + list(argv)
-        cmd = rt.exec_argv(path, argv, binds=specs, pwd=pwd, gpu=gpu_wanted(cfg), home=(lab_home, home))
+        cmd = rt.exec_argv(path, argv, binds=specs, pwd=pwd, gpu=gpu_wanted(cfg), home=(backing, home))
     else:
         cmd = rt.exec_argv(path, argv, binds=binds(cfg, extra_binds), pwd=os.getcwd(), gpu=gpu_wanted(cfg))
     if print_only:

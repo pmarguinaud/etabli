@@ -96,12 +96,13 @@ on_failure = ask                        # section 5
 
 [run]
 binds = /scratch                        # bound in shell/exec when it exists
-home  = label                           # the container's home is ~/<label> (default); host: the user's whole home
+home  = label                           # the container's home shows ~/<label> and its dotfiles (default); host: the whole home
 home_keep = .ssh .gitconfig .netrc .Xauthority   # entries of the home kept in the container (home = label)
 ```
 
-With `home = label`, `etabli shell`/`exec` and the build steps run the image with `--home ~/<label>:$HOME --no-mount cwd` and one
-bind per kept entry (USER.md, "Your home in the image"): builds do not see the installer's `~/.cache`, `~/.local`... It needs a runtime with `--no-mount` (recent SingularityCE, Apptainer; check with `singularity exec --help`) that lets users
+With `home = label`, `etabli shell`/`exec` and the build steps run the image with `--home ~/<label>/.etabli/home:$HOME --no-mount
+cwd`, and binds of `~/<label>` at its own path, of each dotfile of `~/<label>` in the home, and of each kept entry (USER.md, "Your
+home in the image"): builds do not see the installer's `~/.cache`, `~/.local`... It needs a runtime with `--no-mount` (recent SingularityCE, Apptainer; check with `singularity exec --help`) that lets users
 choose their home and binds. A site directory bound by `binds` must not contain the users' homes (it would show them whole).
 
 * `${env:NAME}` is an environment variable; `${option}` is another option of the same section.
@@ -425,13 +426,13 @@ or, on a host without a usable module command, `source <root>/<label>/tools/modu
 
 **A container on the host's system** (`[run] home = label`, the default, and Apptainer, `[run] apptainer`: a command in `PATH`
 or a full path): a native label is then handled as an image label. `etabli shell`/`exec` and the build steps run in a container
-whose system is the host's, and whose home is `~/<label>` with the entries of `home_keep`, the rest of the user's home hidden.
+whose system is the host's, and whose home is the label's, as for images, the rest of the user's home hidden.
 Apptainer refuses `/` as a container, so `etabli native init` builds a skeleton of the host's root,
 `<root>/<label>/host-root/host-root-<layout>.sif` (an empty directory per directory of `/`, its links, a real `/home`; 1 KB), and
 etabli binds the host's directories on it (`/usr`, `/etc`, `/opt`, `/var`...). A node whose root differs gets its own skeleton, in
 the label if it is writable, otherwise in `~/<label>/.etabli`. The container is the host, except for the home: modules, Slurm
 (`srun`, `mpirun` across nodes), the GPUs and their libraries work as on the host. The home is bound at `$HOME` and at its real path (at ECMWF, `/home` is a link into `/etc/ecmwf/nfs`), before
-the kept entries. Each `etabli exec` costs about 2.5 s on the ECMWF login nodes.
+what is bound in it. Each `etabli exec` costs about 2.5 s on the ECMWF login nodes.
 
 **Without Apptainer** (or with `home = host`), etabli warns, and the steps and commands run on the host itself, in a clean
 environment for the builds, the whole home visible; `--bind` is refused.
