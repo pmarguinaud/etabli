@@ -9,4 +9,4 @@
 #   alias ll='ls -l'
 #
 # The rest of the host's home is hidden in the container, except ~/@LABEL@ and the entries of [run] home_keep
-# (.ssh .gitconfig .netrc .Xauthority by default); add others, one per line, to ~/@LABEL@/.etabli-keep.
+# (.ssh .gitconfig .config/git .netrc .Xauthority by default); add others, one per line, to ~/@LABEL@/.etabli-keep.

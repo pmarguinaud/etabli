@@ -171,7 +171,7 @@ def home_specs(cfg, lab, lab_home, specs, homes):
         # dotfiles created in the home by a container: into the label home
         for n in sorted(os.listdir(backing)):
             p = os.path.join(backing, n)
-            if (not n.startswith('.')) or (p in made) or (n in keep):
+            if (not n.startswith('.')) or (p in made) or (n in keep) or any(is_under(m, p) for m in made):
                 continue
             if os.path.lexists(os.path.join(lab_home, n)):
                 warn('%s: also in %s, which is used' % (p, lab_home))
@@ -186,25 +186,33 @@ def home_specs(cfg, lab, lab_home, specs, homes):
                 out += ['%s:%s' % (p, os.path.join(h, n)) for h in homes]
         for n in keep:
             src = os.path.join(real, n)
-            if (n.split('/')[0] not in mine) and os.path.exists(src):
+            own = os.path.join(lab_home, n)
+            if (n.split('/')[0] in mine) and os.path.exists(own) and not _empty(own):
+                continue        # the label's own
+            if os.path.exists(src):
                 out += ['%s:%s' % (os.path.realpath(src), os.path.join(h, n)) for h in homes]
         out += list(specs)
-        used = set()
+        # a mount point is made in the host directory of the closest bind above it (the home: the backing directory)
+        pairs = []
         for spec in out:
             parts = spec.split(':')
-            src, dest = parts[0], (parts[1] if len(parts) > 1 else parts[0])
-            for h in homes + [real]:
-                if (not is_under(dest, h)) or (dest == h):
+            pairs.append((parts[0], parts[1] if len(parts) > 1 else parts[0]))
+        covers = [(backing, h) for h in homes + [real]] + [(s, d) for (s, d) in pairs if os.path.isdir(s)]
+        used = set()
+        for i, (src, dest) in enumerate(pairs):
+            best = None
+            for k, (s, d) in enumerate(covers):
+                if (dest == d) or not is_under(dest, d):
                     continue
-                inside = os.path.join(h, lab.name)
-                if dest == inside:
-                    point = os.path.join(backing, lab.name)
-                elif is_under(dest, inside):
-                    point = os.path.join(lab_home, os.path.relpath(dest, inside))
-                else:
-                    point = os.path.join(backing, os.path.relpath(dest, h))
-                used.add(point)
-                _mount_point(point, src, made)
+                if (k > len(homes)) and (pairs.index((s, d)) >= i):
+                    continue        # mounted after this one
+                if (best is None) or (len(d) > len(best[1])):
+                    best = (s, d)
+            if best is None:
+                continue
+            point = os.path.join(best[0], os.path.relpath(dest, best[1]))
+            used.add(point)
+            _mount_point(point, src, made)
         # mount points no longer used, still empty: removed
         for p in sorted(made - used, reverse=True):
             if os.path.lexists(p) and _empty(p):

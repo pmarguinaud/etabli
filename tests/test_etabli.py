@@ -271,6 +271,21 @@ class TestBinds(TmpDir):
             h, lh, b, specs, pwd = run.label_home(c, lab)
             self.assertFalse(os.path.lexists(os.path.join(backing, '.ssh')))
             self.assertFalse(os.path.lexists(os.path.join(lab_home, '.ssh')))
+            # a kept entry in a directory: in the home's .config, then in the label's own .config
+            self.write_file('home/.config/git/config', '[user]\n')
+            h, lh, b, specs, pwd = run.label_home(c, lab)
+            self.assertIn('%s/.config/git:%s/.config/git' % (home, home), specs)
+            self.assertTrue(os.path.isdir(os.path.join(backing, '.config', 'git')))     # mount point
+            h, lh, b, specs, pwd = run.label_home(c, lab)                               # not moved into ~/<label>
+            self.assertFalse(os.path.lexists(os.path.join(lab_home, '.config')))
+            os.makedirs(os.path.join(lab_home, '.config', 'tool'))
+            h, lh, b, specs, pwd = run.label_home(c, lab)
+            i = specs.index('%s/.config:%s/.config' % (lab_home, home))
+            self.assertGreater(specs.index('%s/.config/git:%s/.config/git' % (home, home)), i)   # mounted over it
+            self.assertTrue(os.path.isdir(os.path.join(lab_home, '.config', 'git')))   # mount point in the label's
+            self.write_file('home/lab/.config/git/config', '[user]\nname = lab\n')        # the label's own: wins
+            h, lh, b, specs, pwd = run.label_home(c, lab)
+            self.assertNotIn('%s/.config/git:%s/.config/git' % (home, home), specs)
             # the user keeps proj: mounted, and the current directory is kept
             self.write_file('home/lab/.etabli-keep', '# mine\nproj\n')
             h, lh, b, specs, pwd = run.label_home(c, lab)

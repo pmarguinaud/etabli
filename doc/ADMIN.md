@@ -97,7 +97,7 @@ on_failure = ask                        # section 5
 [run]
 binds = /scratch                        # bound in shell/exec when it exists
 home  = label                           # the container's home shows ~/<label> and its dotfiles (default); host: the whole home
-home_keep = .ssh .gitconfig .netrc .Xauthority   # entries of the home kept in the container (home = label)
+home_keep = .ssh .gitconfig .config/git .netrc .Xauthority   # entries of the home kept in the container (home = label)
 ```
 
 With `home = label`, `etabli shell`/`exec` and the build steps run the image with `--home ~/<label>/.etabli/home:$HOME --no-mount

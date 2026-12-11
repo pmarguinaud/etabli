@@ -84,8 +84,14 @@ and in the container: work there, or outside your home (`/scratch`).
 
 * A dotfile that a program creates in the container's home (a first `~/.cache`) is kept in `~/<label>/.etabli/home`, and moved
   into `~/<label>` at the next start, to be shown from there.
-* A dotfile shown from `~/<label>` is mounted: a program that replaces it by renaming a new copy over it fails there ("Device or
-  resource busy"), for example `git config --global` or `sed -i ~/.bashrc`. Edit those files on the host, or in `~/<label>/...`.
+* A dotfile that is a single file (`~/.bashrc`, `~/.gitconfig`) is mounted on its own. Changing it in place works (appending,
+  `>`, vim); replacing or deleting it fails with "Device or resource busy": `sed -i ~/.bashrc`, `git config --global` (on
+  `~/.gitconfig`), editors that save by renaming a new copy. Inside a dotfile that is a directory (`~/.config`, `~/.cache`,
+  `~/.ssh`), everything works. Two habits avoid the problem:
+  * change such a file through the label's path, where it is an ordinary file: `sed -i ... ~/<label>/.bashrc`, or on the host;
+  * for git, use `~/.config/git/config` instead of `~/.gitconfig` (git reads both, since 1.7.12): it is in a directory, so
+    `git config --global` works. Move it on the host, and remove `~/.gitconfig`: as long as it exists, `git config --global`
+    writes there. Both are kept in the container (`home_keep`), unless `~/<label>` has its own.
 * To keep other entries of your home, list them, one per line, in `~/<label>/.etabli-keep` (for example `src` or `bin`).
 * Started from a hidden directory, `etabli shell` and `etabli exec` start in `$HOME` instead, with a warning.
 * `~/<label>/.etabli` is etabli's: the container's home (`home`, with empty mount points) and, for a native label, maybe a
