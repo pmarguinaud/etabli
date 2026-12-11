@@ -217,3 +217,66 @@ def init(cfg, label=None, modules='auto', force=False):
     info('native label %s in %s' % (name, lab.dir))
     info('module command: %s %s (%s)' % (mod['kind'], mod['version'], mod['init']))
     info('next: etabli compiler add ... --label %s' % name)
+
+
+# entries of the host's root that the runtime provides, or that are not bound
+_ROOT_SKIP = ('proc', 'sys', 'dev', 'tmp', 'home', 'root', 'lost+found', 'boot')
+# files the runtime looks for in the image before the host's /etc is bound over it
+_ROOT_FILES = ('etc/localtime', 'etc/hosts', 'etc/resolv.conf', 'etc/passwd', 'etc/group')
+
+
+def root_layout(top='/'):
+    """The host's root: (directories to bind, {link: target})."""
+    dirs, links = [], {}
+    for n in sorted(os.listdir(top)):
+        p = os.path.join(top, n)
+        if os.path.islink(p):
+            if n != 'home':
+                links[n] = os.readlink(p)
+        elif os.path.isdir(p) and n not in _ROOT_SKIP:
+            dirs.append(n)
+    return dirs, links
+
+
+def host_root(rt, cache, top='/'):
+    """A skeleton of the host's root for Apptainer (which refuses / as a container): an empty directory for each
+    directory of the root, its links (/bin -> usr/bin, the site's /perm -> ...), a real /home (at ECMWF a link into
+    /etc, which hides what is bound there). Built once per layout in cache: (image path, binds of the host's
+    directories)."""
+    import fcntl
+    import hashlib
+    dirs, links = root_layout(top)
+    key = hashlib.sha1(json.dumps([dirs, links], sort_keys=True).encode()).hexdigest()[:12]
+    sif = os.path.join(cache, 'host-root-%s.sif' % key)
+    system = ['/%s' % d for d in dirs]
+    if os.path.isfile(sif):
+        return sif, system
+    if not os.path.isdir(cache):
+        os.makedirs(cache, 0o700)
+    with open(os.path.join(cache, '.lock'), 'w') as lock:
+        # the ranks of a job may all start here
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if os.path.isfile(sif):
+            return sif, system
+        sk = os.path.join(cache, 'host-root-%s.%d' % (key, os.getpid()))
+        os.makedirs(sk)
+        try:
+            for d in dirs + list(_ROOT_SKIP) + ['var/tmp']:
+                if d != 'lost+found':
+                    os.makedirs(os.path.join(sk, d), exist_ok=True)
+            for n, t in links.items():
+                os.symlink(t, os.path.join(sk, n))
+            for f in _ROOT_FILES:
+                open(os.path.join(sk, f), 'a').close()
+            tmp = sif + '.%d' % os.getpid()
+            try:
+                p = subprocess.run([rt.command, 'build', '--force', tmp, sk], stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, universal_newlines=True)
+            except OSError as e:
+                die('cannot build %s: %s' % (sif, e))
+            if p.returncode != 0:
+                die('cannot build %s:\n%s' % (sif, p.stdout))
+            os.rename(tmp, sif)
+        finally:
+            shutil.rmtree(sk, ignore_errors=True)
+    return sif, system

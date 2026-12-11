@@ -65,7 +65,7 @@ CHMOD_JOBS = 8
 
 def _chmod_found(path, find_args, mode):
     """chmod mode the files that `find path find_args` lists, CHMOD_JOBS chmod at a time; True if all went well."""
-    find = subprocess.Popen(['find', path] + find_args + ['-print0'], stdout=subprocess.PIPE)
+    find = subprocess.Popen(['find', path] + find_args + ['-print0'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     rc = subprocess.call(['xargs', '-0', '-r', '-P', str(CHMOD_JOBS), '-n', '256', 'chmod', mode], stdin=find.stdout)
     find.stdout.close()
     return (find.wait() == 0) and (rc == 0)

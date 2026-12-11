@@ -1,0 +1,12 @@
+# ~/.bashrc of @LABEL@ containers (~/@LABEL@/.bashrc on the host), written by etabli on first use.
+#
+# Read by `etabli shell`, after the module command is set up, and by `etabli exec` (so in batch jobs too): keep it
+# quiet (no output), or scp and batch jobs may break.
+#
+# Examples:
+#   module load nvhpc/26.11 netcdf-fortran
+#   export OMP_STACKSIZE=1G
+#   alias ll='ls -l'
+#
+# The rest of the host's home is hidden in the container, except ~/@LABEL@ and the entries of [run] home_keep
+# (.ssh .gitconfig .netrc .Xauthority by default); add others, one per line, to ~/@LABEL@/.etabli-keep.

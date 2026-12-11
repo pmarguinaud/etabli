@@ -96,7 +96,13 @@ on_failure = ask                        # section 5
 
 [run]
 binds = /scratch                        # bound in shell/exec when it exists
+home  = label                           # the container's home is ~/<label> (default); host: the user's whole home
+home_keep = .ssh .gitconfig .netrc .Xauthority   # entries of the home kept in the container (home = label)
 ```
+
+With `home = label`, `etabli shell`/`exec` run the image with `--home ~/<label>:$HOME --no-mount cwd` and one bind per kept entry
+(USER.md, "Your home in the image"). It needs a runtime with `--no-mount` (recent SingularityCE, Apptainer; check with `singularity exec --help`) that lets users
+choose their home and binds. A site directory bound by `binds` must not contain the users' homes (it would show them whole).
 
 * `${env:NAME}` is an environment variable; `${option}` is another option of the same section.
 * `etabli config` prints the site chosen, the files read and the resolved values. **Run it first** on each machine.
@@ -415,8 +421,21 @@ module load nvhpc/26.11
 ```
 
 or, on a host without a usable module command, `source <root>/<label>/tools/modules/5.7.0/init/bash` first. `etabli shell --label
-<label>` and `etabli exec --label <label> -- CMD` do this for them, on the host: no binds, no GPU option, the host's `~/.bashrc` in the
-shell.
+<label>` and `etabli exec --label <label> -- CMD` do this for them.
+
+**The label's home** (`[run] home = label`, the default): as with images, `etabli shell`/`exec` show `~/<label>` as the home, with
+the entries of `home_keep`, and hide the rest of the user's home. Without an image, they run the host's own system in Apptainer
+(`[run] apptainer`: a command in `PATH` or a full path): Apptainer refuses `/` as a container, so etabli builds a skeleton of the
+host's root on first use, `~/<label>/.etabli/host-root-<layout>.sif` (an empty directory per directory of `/`, its links, a real
+`/home`; 1 KB, a new one if a node's root differs), and binds the host's directories on it (`/usr`, `/etc`, `/opt`, `/var`...).
+The container is the host, except for the home: modules, Slurm (`srun`, `mpirun` across nodes), the GPUs and their libraries
+work as on the host. The home is bound at `$HOME` and at its real path (at ECMWF, `/home` is a link into `/etc/ecmwf/nfs`), before
+the kept entries. Each `etabli exec` costs about 2.5 s on the ECMWF login nodes. Without Apptainer, etabli warns and runs on the
+host, the whole home visible (as with `home = host`).
+
+Tested at ECMWF (Apptainer 1.4.5, setuid; user namespaces are disabled there): the home is the label's by every path (`/home/sor`,
+`/ec/home/sor`, the real path), `.ssh` is kept; modules and a 2-rank MPI program on a login node; on 2 A100s, an OpenACC program with
+CUDA-aware MPI, started by `mpirun` in one container and by `srun` (one container per rank).
 
 **Tested** on sxalgo1 (Ubuntu 24.04, no module command: Environment Modules built by etabli): Intel, ROCm, NVHPC, their libraries,
 MKL. On the ECMWF Atos HPC (Red Hat 8.10, Lmod 8.6.8): NVHPC and its libraries, an MPI + NetCDF program, an OpenACC build. **Not

@@ -58,23 +58,51 @@ On a GPU node, `etabli` detects the GPUs and makes them visible in the image.
 
 Inside the image you see:
 
-* your home directory, the current directory, and `/scratch`;
-* the install tree (read-only);
+* **your home for this image**, `~/<label>` on the host (next section), and the current directory, unless it is in the hidden part
+  of your home;
+* `/scratch`, and the install tree (read-only);
 * any other directory you ask for: `etabli shell --bind /some/dir` (repeatable; `SRC:DEST` or `SRC:DEST:ro` also work), or
   `export ETABLI_BINDS=/dir1,/dir2:/mnt/dir2:ro` (also used by `etabli exec`, and so by jobs).
 
 Everything else on the host (its `/usr`, its modules, its compilers) is **not** visible: the image has its own system.
 
+### Your home in the image
+
+Each image has its own home, kept apart from the host's: **`~/<label>`** on the host, for example `~/ubuntu-26.04-20260610`
+(created the first time you use the image). In the container, `$HOME` keeps its value, but shows `~/<label>`:
+
+| in the container | on the host |
+|---|---|
+| `~` (`$HOME`) and everything the image writes there: `~/.bashrc`, `~/.local`, `~/.cache`, history... | `~/<label>` |
+| `~/<label>`, at its usual path | `~/<label>` (the same directory) |
+| `~/.ssh`, `~/.gitconfig`, `~/.netrc`, `~/.Xauthority` (when they exist) | your own |
+| the rest of your home | hidden |
+
+So the host's dotfiles do not disturb the image (a `~/.local` or a `~/.bashrc` written for the host system), and what you install
+in the image (`pip install --user`, caches) stays in `~/<label>`. A path under `~/<label>` is the same on the host and in the
+container: work there, or outside your home (`/scratch`).
+
+* To keep other entries of your home, list them, one per line, in `~/<label>/.etabli-keep` (for example `src` or `bin`).
+* Started from a hidden directory, `etabli shell` and `etabli exec` start in `$HOME` instead, with a warning.
+* Each kept entry needs an empty mount point in `~/<label>`: etabli creates it (you will see an empty `~/<label>/.ssh` on the host,
+  and an empty `~/<label>/<label>`).
+* Your administrators may turn this off (`[run] home = host` in the site file): then the container sees your whole home.
+* Without an image (a *native* label, as at ECMWF), the same applies: `etabli shell` and `exec` run the host's system in Apptainer,
+  with `~/<label>` as your home. Each `etabli exec` takes a couple of seconds more.
+
 ### Personal settings
 
-`etabli shell` does not read your `~/.bashrc`, which is written for the host system. It reads **`~/.etabli/bashrc`** instead, for
-aliases, the editing mode, modules to load every time, and so on:
+**`~/.bashrc` of the image** (`~/<label>/.bashrc` on the host) is read by `etabli shell`, after the `module` command is set up, and
+by `etabli exec`, so in jobs too: aliases, the editing mode, modules to load every time, and so on. etabli writes a commented one
+the first time. Keep it quiet: no output.
 
 ```
-# ~/.etabli/bashrc
+# ~/<label>/.bashrc
 set -o vi
 module load nvhpc/26.9 hdf5 netcdf-fortran
 ```
+
+(With `[run] home = host`, `etabli shell` reads `~/.etabli/bashrc` instead, and not the host's `~/.bashrc`.)
 
 ## 2. Scripts and jobs
 
@@ -128,5 +156,7 @@ packages, so your binaries keep working. A job uses the image that was current w
 | a host directory is missing in the image | `--bind DIR` or `ETABLI_BINDS=DIR` |
 | `error while loading shared libraries` under `etabli exec` | link with `$ETABLI_LDFLAGS`, or `module load` before running |
 | `error while loading shared libraries` outside `etabli exec` | binaries built in the image only run in the image |
-| my host aliases and settings are gone | put them in `~/.etabli/bashrc` |
+| my host aliases and settings are gone | put them in `~/<label>/.bashrc` |
+| a directory of my home is missing in the image | list it in `~/<label>/.etabli-keep` |
+| `$HOME/...` in my job script points to the wrong place | in the image, `$HOME` is `~/<label>` on the host: use the full path |
 | a library or a version is missing | ask the administrators: most new versions can be installed without a new etabli release |

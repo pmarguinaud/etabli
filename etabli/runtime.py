@@ -65,13 +65,17 @@ class Singularity(object):
 
     # --- running ----------------------------------------------------------
 
-    def exec_argv(self, image, argv, binds=(), pwd=None, gpu=False, shell=False, cleanenv=False):
+    def exec_argv(self, image, argv, binds=(), pwd=None, gpu=False, shell=False, cleanenv=False, home=None):
         cmd = [self.command, 'shell' if shell else 'exec']
         if cleanenv:
             # only the variables given with env_prefix reach the container
             cmd.append('--cleanenv')
         if gpu:
             cmd.append('--nv')
+        if home:
+            # <host directory>:<home in the container>; not the current directory, which the runtime mounts by
+            # itself (etabli mounts it when it is not in the hidden part of the home)
+            cmd += ['--home', home, '--no-mount', 'cwd']
         for b in binds:
             cmd += ['--bind', b]
         if pwd:
@@ -110,11 +114,38 @@ class Native(object):
         env.update(container or {})
         return env
 
-    def exec_argv(self, image, argv, binds=(), pwd=None, gpu=False, shell=False, cleanenv=False):
-        # binds and GPUs: the host's own; cleanenv: see host_env
+    def exec_argv(self, image, argv, binds=(), pwd=None, gpu=False, shell=False, cleanenv=False, home=None):
+        # binds, GPUs and home: the host's own; cleanenv: see host_env
         if pwd:
             return ['/bin/sh', '-c', 'cd "$0" && exec "$@"', pwd] + list(argv)
         return list(argv)
+
+
+class HostRoot(Apptainer):
+    """Apptainer on a skeleton of the host's root (native.host_root), the host's directories bound on it: the host's
+    system, with the home of the label in place of the user's (home = label)."""
+
+    def exec_argv(self, image, argv, binds=(), pwd=None, gpu=False, shell=False, cleanenv=False, home=None):
+        # no --home: the home is a bind, mounted before the kept entries (--home is mounted after the binds);
+        # GPUs: the host's /dev and libraries
+        cmd = [self.command, 'exec', '--no-home', '--no-mount', 'cwd']
+        for b in binds:
+            cmd += ['--bind', b]
+        if pwd:
+            cmd += ['--pwd', pwd]
+        return cmd + [image] + list(argv)
+
+
+def host_root_runtime(cfg):
+    """The HostRoot runtime, or None without Apptainer ([run] apptainer, default: apptainer in PATH)."""
+    import shutil
+    cmd = cfg.get('run', 'apptainer', 'apptainer')
+    path = cmd if os.path.isabs(cmd) else shutil.which(cmd)
+    if not path or not os.access(path, os.X_OK):
+        return None
+    rt = HostRoot(cfg)
+    rt.command = path
+    return rt
 
 
 RUNTIMES = {'singularity': Singularity, 'apptainer': Apptainer}

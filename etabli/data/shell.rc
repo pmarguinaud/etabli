@@ -1,19 +1,27 @@
 # Run-control file of `etabli shell` (bash, inside the image, or on the host for a native label).
 
-if [ -n "$ETABLI_NATIVE" ]
+if [ -n "$ETABLI_NATIVE" ] && [ -z "$ETABLI_HOME_LABEL" ]
 then
   # on the host: the usual settings (the module command of the host included)
   [ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc"
-else
+elif [ -z "$ETABLI_NATIVE" ]
+then
   [ -f /etc/bash.bashrc ] && source /etc/bash.bashrc
 fi
 
 # module command and the label's modules (also done by BASH_ENV for non-interactive bash)
 source "$ETABLI_CODE/etabli/data/bash_env.sh"
 
-# Personal settings for etabli shells (aliases, editing mode, ...); in an image, not the host's ~/.bashrc,
-# which is written for the host system
-[ -f "$HOME/.etabli/bashrc" ] && source "$HOME/.etabli/bashrc"
+# Personal settings for etabli shells (aliases, editing mode, modules, ...). home = label: ~/.bashrc is the label's
+# (~/<label>/.bashrc on the host); home = host: ~/.etabli/bashrc, not the host's ~/.bashrc, which is written for the
+# host system
+if [ -n "$ETABLI_HOME_LABEL" ]
+then
+  [ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc"
+elif [ -z "$ETABLI_NATIVE" ]
+then
+  [ -f "$HOME/.etabli/bashrc" ] && source "$HOME/.etabli/bashrc"
+fi
 
 # The runtime sets PROMPT_COMMAND to force its own prompt on the first command
 unset PROMPT_COMMAND

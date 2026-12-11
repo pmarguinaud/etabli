@@ -3,6 +3,8 @@
     python3 -m unittest discover -s tests -v
 """
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -209,6 +211,149 @@ class TestBinds(TmpDir):
         self.assertNotIn('/nonexistent-dir', b)
         self.assertEqual(b.count(extra), 1)  # cwd below an existing bind is not repeated
         self.assertRaises(Die, run.binds, c, ['/nonexistent-dir'])
+
+    def test_label_home(self):
+        home = os.path.join(self.tmp, 'home')
+        root = os.path.join(home, 'root')          # a root in the home: mounted, with a mount point in ~/<label>
+        for d in ('.ssh', 'proj/sub', 'other'):
+            os.makedirs(os.path.join(home, d))
+        self.write_file('home/.gitconfig', '[user]\n')
+        os.makedirs(os.path.join(root, 'lab', 'images'))
+        self.write_file('home/root/lab/images/r1.sif', '')
+        os.symlink('r1.sif', os.path.join(root, 'lab', 'images', 'current'))
+        os.environ['HOME'] = home
+        c = self.cfg('[paths]\nroot = %s\n' % root)
+        lab = image.Label(c, 'lab')
+        lab_home = os.path.join(home, 'lab')
+        cwd = os.getcwd()
+        try:
+            os.chdir(os.path.join(home, 'proj', 'sub'))
+            h, lh, specs, pwd = run.label_home(c, lab)
+            self.assertEqual((h, lh), (home, lab_home))
+            self.assertIn('lab containers', read_text(os.path.join(lab_home, '.bashrc')))
+            self.assertIn('%s:%s' % (lab_home, lab_home), specs)
+            self.assertIn('%s/.ssh:%s/.ssh' % (home, home), specs)
+            self.assertIn('%s/.gitconfig:%s/.gitconfig' % (home, home), specs)
+            self.assertFalse(any('.netrc' in x for x in specs))       # not in the home: skipped
+            self.assertFalse(any('/proj' in x for x in specs))        # hidden
+            self.assertEqual(pwd, home)                               # the current directory is hidden
+            self.assertTrue(os.path.isdir(os.path.join(lab_home, '.ssh')))       # mount points
+            self.assertTrue(os.path.isfile(os.path.join(lab_home, '.gitconfig')))
+            self.assertTrue(os.path.isdir(os.path.join(lab_home, 'root')))
+            # the user keeps proj: mounted, and the current directory is kept
+            self.write_file('home/lab/.etabli-keep', '# mine\nproj\n')
+            h, lh, specs, pwd = run.label_home(c, lab)
+            self.assertIn('%s/proj:%s/proj' % (home, home), specs)
+            self.assertEqual(pwd, os.path.join(home, 'proj', 'sub'))
+            # in ~/<label>: the same path
+            os.chdir(lab_home)
+            self.assertEqual(run.label_home(c, lab)[3], lab_home)
+            # the command: --home, and etabli exec through bash
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                run.exec_(c, ['true'], print_only=True)
+            self.assertIn("--home %s:%s" % (lab_home, home), out.getvalue())
+            self.assertIn("ETABLI_HOME_LABEL=%s" % lab_home, out.getvalue())
+            self.assertIn("bash -c 'exec \"$@\"' etabli true", out.getvalue())
+        finally:
+            os.chdir(cwd)
+        with self.assertRaises(Die):
+            self.write_file('home/lab/.etabli-keep', '../etc\n')
+            run.home_keep(c, lab_home)
+
+    def test_label_home_native(self):
+        """A native label: the home is reachable by its real path too (a link at ECMWF)."""
+        real = os.path.join(self.tmp, 'real')
+        home = os.path.join(self.tmp, 'home')
+        os.makedirs(os.path.join(real, '.ssh'))
+        os.symlink(real, home)
+        root = os.path.join(self.tmp, 'root')
+        os.makedirs(os.path.join(root, 'n'))
+        self.write_file('root/n/native.json', json.dumps({'modules': {'kind': 'lmod', 'init': '/x'}}))
+        os.environ['HOME'] = home
+        c = self.cfg('[paths]\nroot = %s\n' % root)
+        lab = image.Label(c, 'n')
+        lab_home = os.path.join(real, 'n')
+        cwd = os.getcwd()
+        try:
+            os.chdir(real)
+            h, lh, specs, pwd = run.label_home(c, lab, native=True)
+        finally:
+            os.chdir(cwd)
+        self.assertEqual((h, lh, pwd), (home, lab_home, home))
+        self.assertEqual(specs[:2], ['%s:%s' % (lab_home, home), '%s:%s' % (lab_home, real)])   # the home: first
+        for p in (home, real):
+            self.assertIn('%s:%s/n' % (lab_home, p), specs)
+            self.assertIn('%s/.ssh:%s/.ssh' % (real, p), specs)
+        self.assertTrue(os.path.isdir(os.path.join(lab_home, '.ssh')))
+
+    def test_host_root(self):
+        top = os.path.join(self.tmp, 'top')
+        for d in ('usr', 'etc', 'proc', 'opt', 'lost+found'):
+            os.makedirs(os.path.join(top, d))
+        os.symlink('usr/bin', os.path.join(top, 'bin'))
+        os.symlink('/ec/home', os.path.join(top, 'home'))
+        self.write_file('top/IMAGE_NAME', 'x')
+        self.assertEqual(native.root_layout(top), (['etc', 'opt', 'usr'], {'bin': 'usr/bin'}))
+        # a fake Apptainer: `build --force OUT DIR` records DIR's tree in OUT
+        fake = self.write_file('apptainer', '#!/bin/sh\n(cd "$4" && find . | sort; readlink bin) > "$3"\n')
+        os.chmod(fake, 0o755)
+
+        class Rt(object):
+            command = fake
+        cache = os.path.join(self.tmp, 'cache')
+        sif, system = native.host_root(Rt(), cache, top)
+        self.assertEqual(system, ['/etc', '/opt', '/usr'])
+        tree = read_text(sif).split()
+        for e in ('./usr', './home', './proc', './var/tmp', './etc/hosts', './etc/passwd', './bin', 'usr/bin'):
+            self.assertIn(e, tree)
+        self.assertNotIn('./IMAGE_NAME', tree)
+        self.assertEqual(sorted(os.listdir(cache)), ['.lock', os.path.basename(sif)])   # no leftovers
+        os.chmod(fake, 0o644)
+        self.assertEqual(native.host_root(Rt(), cache, top)[0], sif)      # built once per layout
+        os.makedirs(os.path.join(top, 'new'))
+        with self.assertRaises(Die):                                      # another layout: built again
+            native.host_root(Rt(), cache, top)
+
+    def test_native_launch(self):
+        home = os.path.join(self.tmp, 'home')
+        os.makedirs(home)
+        root = os.path.join(self.tmp, 'root')
+        os.makedirs(os.path.join(root, 'n'))
+        self.write_file('root/n/native.json', json.dumps({'modules': {'kind': 'lmod', 'init': '/x'}}))
+        fake = self.write_file('apptainer', '#!/bin/sh\ntouch "$3"\n')
+        os.chmod(fake, 0o755)
+        os.environ['HOME'] = home
+        c = self.cfg('[paths]\nroot = %s\n[run]\napptainer = %s\n' % (root, fake))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            run.exec_(c, ['true'], print_only=True)
+        o = out.getvalue()
+        self.assertIn('APPTAINERENV_ETABLI_HOME_LABEL=%s/n' % home, o)
+        # the host's directories, then the home
+        self.assertRegex(o, r'%s exec --no-home --no-mount cwd( --bind /[^/ ]+)* --bind %s/n:%s ' % (fake, home, home))
+        self.assertIn(' --bind /usr ', o)
+        self.assertRegex(o, r"host-root-[0-9a-f]{12}\.sif bash -c 'exec \"\$@\"' etabli true")
+        # without Apptainer: on the host, as with home = host
+        c = self.cfg('[paths]\nroot = %s\n[run]\napptainer = /nonexistent/apptainer\n' % root)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            run.exec_(c, ['true'], print_only=True)
+        self.assertNotIn('apptainer', out.getvalue().split('\\\n')[1])
+
+    def test_bash_env_reads_label_bashrc(self):
+        home = os.path.join(self.tmp, 'h')
+        self.write_file('h/.bashrc', 'export FROM_BASHRC=yes\n')
+        bash_env = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'etabli', 'data',
+                                'bash_env.sh')
+        import subprocess
+        env = {'PATH': '/usr/bin:/bin', 'HOME': home, 'BASH_ENV': bash_env}
+        cmd = ['bash', '-c', 'echo "[$FROM_BASHRC]"']
+        # stdin not a socket: bash would read ~/.bashrc by itself ("run by a remote shell daemon")
+        out = lambda: subprocess.check_output(cmd, env=env, universal_newlines=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(out(), '[]\n')
+        env['ETABLI_HOME_LABEL'] = home
+        self.assertEqual(out(), '[yes]\n')
 
     def test_is_under(self):
         self.assertTrue(is_under('/a/b', '/a'))

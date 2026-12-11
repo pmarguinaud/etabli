@@ -26,3 +26,9 @@ fi
 
 # only the first bash: its children inherit the module environment
 unset BASH_ENV
+
+# home = label: the label's ~/.bashrc, for etabli exec too (etabli shell reads it after its own settings)
+if [ -n "$ETABLI_HOME_LABEL" ] && [[ $- != *i* ]] && [ -f "$HOME/.bashrc" ]
+then
+  source "$HOME/.bashrc"
+fi
