@@ -1,4 +1,4 @@
-"""shell and exec: run in an installed image, with the site's binds, or on the host for a native label."""
+"""shell and exec: run in an installed image, or on the host's system for a native label, with the site's binds."""
 
 import os
 import sys
@@ -95,18 +95,9 @@ def home_keep(cfg, lab_home):
     return keep
 
 
-def label_home(cfg, lab, extra_binds=(), native=False):
-    """The container's home for a label (home = label): (home, label home, bind specs, pwd).
-
-    The container sees ~/<label> as its home (so ~/.bashrc is ~/<label>/.bashrc), ~/<label> at its own path, the
-    kept entries of the home, and none of the rest. A bind to a path in the home needs a mount point in ~/<label>:
-    it is created there, empty. native: the container's root is the host's (host_root), where the home is also
-    reachable by its real path (a link chain at ECMWF): it is covered too, and the home itself is a bind (in the
-    runtime's --home, it would be mounted after, and over, the kept entries)."""
-    home = os.path.abspath(os.path.expanduser('~'))
-    real = os.path.realpath(home)
-    homes = [home] + ([real] if (native and real != home) else [])
-    lab_home = os.path.join(real, lab.name)
+def label_home_dir(lab):
+    """~/<label> (real path), the home of the label's containers: created on first use, with a .bashrc."""
+    lab_home = os.path.join(os.path.realpath(os.path.expanduser('~')), lab.name)
     new = not os.path.isdir(lab_home)
     if new:
         os.makedirs(lab_home, 0o700)
@@ -119,20 +110,24 @@ def label_home(cfg, lab, extra_binds=(), native=False):
     if new:
         warn('%s created: the home of %s containers (its .bashrc is read by etabli shell and exec)'
              % (lab_home, lab.name))
-    specs = []
-    if native:
-        specs += ['%s:%s' % (lab_home, h) for h in homes]
-    specs += ['%s:%s' % (lab_home, os.path.join(h, lab.name)) for h in homes]
+    return lab_home
+
+
+def home_specs(cfg, lab, lab_home, specs, homes):
+    """The binds with home = label: ~/<label> at its own path, the kept entries of the home, then specs. homes: the
+    paths of the home in the container (rt.home_paths). A bind to a path in the home needs a mount point in
+    ~/<label>: it is created there, empty."""
+    real = os.path.realpath(os.path.expanduser('~'))
+    out = ['%s:%s' % (lab_home, os.path.join(h, lab.name)) for h in homes]
     for n in home_keep(cfg, lab_home):
         src = os.path.join(real, n)
         if os.path.exists(src):
-            specs += ['%s:%s' % (os.path.realpath(src), os.path.join(h, n)) for h in homes]
-    specs += binds(cfg, extra_binds, home_label=lab_home)
-    # mount points in ~/<label> for what is mounted in the home
-    for spec in specs:
+            out += ['%s:%s' % (os.path.realpath(src), os.path.join(h, n)) for h in homes]
+    out += list(specs)
+    for spec in out:
         parts = spec.split(':')
         src, dest = parts[0], (parts[1] if len(parts) > 1 else parts[0])
-        for h in homes:
+        for h in homes + [real]:
             if (not is_under(dest, h)) or (dest == h) or is_under(dest, os.path.join(h, lab.name)):
                 continue
             point = os.path.join(lab_home, os.path.relpath(dest, h))
@@ -144,9 +139,21 @@ def label_home(cfg, lab, extra_binds=(), native=False):
                 if not os.path.isdir(os.path.dirname(point)):
                     os.makedirs(os.path.dirname(point), 0o700)
                 open(point, 'a').close()
+    return out
+
+
+def label_home(cfg, lab, extra_binds=(), homes=None):
+    """shell and exec with home = label: (home, label home, bind specs, pwd). The container sees ~/<label> as its home
+    (so ~/.bashrc is ~/<label>/.bashrc), ~/<label> at its own path, the kept entries of the home, and none of the rest;
+    a current directory in the hidden part: the home, with a warning."""
+    home = os.path.abspath(os.path.expanduser('~'))
+    real = os.path.realpath(home)
+    homes = homes or [home]
+    lab_home = label_home_dir(lab)
+    specs = home_specs(cfg, lab, lab_home, binds(cfg, extra_binds, home_label=lab_home), homes)
     cwd = os.getcwd()
     pwd = cwd
-    shown = [s.split(':')[1] if ':' in s else s for s in specs if s.split(':')[1:2] not in ([h] for h in homes)]
+    shown = [s.split(':')[1] if ':' in s else s for s in specs]
     if any(is_under(cwd, h) for h in homes + [real]) and not any(is_under(cwd, d) for d in shown):
         pwd = home
         if cwd not in (home, real):
@@ -182,35 +189,19 @@ def _launch(cfg, argv, label, revision, extra_binds, print_only, is_shell=False)
         # every bash in the container gets the module command and the label's modules
         'BASH_ENV': os.path.join(CODE_DIR, 'etabli', 'data', 'bash_env.sh'),
     }
-    mode = cfg.get('run', 'home', 'label')
-    if mode not in ('label', 'host'):
-        die('[run] home: expected label or host, got %r' % mode)
-    if lab.native and mode == 'label':
-        # the host's system in Apptainer, to show the label's home in place of the user's
-        host_rt = runtime.host_root_runtime(cfg)
-        if host_rt is None:
-            warn('[run] home = label: no Apptainer (%s) for the native label %s: the whole home is visible'
-                 % (cfg.get('run', 'apptainer', 'apptainer'), lab.name))
-            mode = 'host'
-        else:
-            rt = host_rt
-    if mode == 'label':
-        home, lab_home, specs, pwd = label_home(cfg, lab, extra_binds, native=lab.native)
+    if not rt.isolates:
+        # a native label without a container
+        if extra_binds:
+            die('--bind: %s runs on the host (no Apptainer), there is nothing to bind' % lab.name)
+        cmd = rt.exec_argv(path, argv)
+    elif runtime.home_mode(cfg) == 'label':
+        home = os.path.abspath(os.path.expanduser('~'))
+        home, lab_home, specs, pwd = label_home(cfg, lab, extra_binds, rt.home_paths(home))
         container_env['ETABLI_HOME_LABEL'] = lab_home
         if not is_shell:
             # etabli exec: through bash, which reads the label's ~/.bashrc (bash_env.sh)
             argv = ['bash', '-c', 'exec "$@"', 'etabli'] + list(argv)
-        if lab.native:
-            from .native import host_root
-            image_path, system = host_root(rt, os.path.join(lab_home, '.etabli'))
-            cmd = rt.exec_argv(image_path, argv, binds=system + specs, pwd=pwd)
-        else:
-            cmd = rt.exec_argv(path, argv, binds=specs, pwd=pwd, gpu=gpu_wanted(cfg),
-                               home='%s:%s' % (lab_home, home))
-    elif lab.native:
-        if extra_binds:
-            die('--bind: %s is a native label, there is nothing to bind' % lab.name)
-        cmd = rt.exec_argv(None, argv)
+        cmd = rt.exec_argv(path, argv, binds=specs, pwd=pwd, gpu=gpu_wanted(cfg), home=(lab_home, home))
     else:
         cmd = rt.exec_argv(path, argv, binds=binds(cfg, extra_binds), pwd=os.getcwd(), gpu=gpu_wanted(cfg))
     if print_only:

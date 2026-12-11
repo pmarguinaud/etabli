@@ -277,11 +277,10 @@ class TestBinds(TmpDir):
         cwd = os.getcwd()
         try:
             os.chdir(real)
-            h, lh, specs, pwd = run.label_home(c, lab, native=True)
+            h, lh, specs, pwd = run.label_home(c, lab, homes=[home, real])
         finally:
             os.chdir(cwd)
         self.assertEqual((h, lh, pwd), (home, lab_home, home))
-        self.assertEqual(specs[:2], ['%s:%s' % (lab_home, home), '%s:%s' % (lab_home, real)])   # the home: first
         for p in (home, real):
             self.assertIn('%s:%s/n' % (lab_home, p), specs)
             self.assertIn('%s/.ssh:%s/.ssh' % (real, p), specs)
@@ -301,8 +300,11 @@ class TestBinds(TmpDir):
 
         class Rt(object):
             command = fake
+        ro = os.path.join(self.tmp, 'ro')
+        os.makedirs(ro, 0o555)
         cache = os.path.join(self.tmp, 'cache')
-        sif, system = native.host_root(Rt(), cache, top)
+        sif, system = native.host_root(Rt(), [ro, cache], top)              # the first writable
+        self.assertEqual(os.path.dirname(sif), cache)
         self.assertEqual(system, ['/etc', '/opt', '/usr'])
         tree = read_text(sif).split()
         for e in ('./usr', './home', './proc', './var/tmp', './etc/hosts', './etc/passwd', './bin', 'usr/bin'):
@@ -310,10 +312,12 @@ class TestBinds(TmpDir):
         self.assertNotIn('./IMAGE_NAME', tree)
         self.assertEqual(sorted(os.listdir(cache)), ['.lock', os.path.basename(sif)])   # no leftovers
         os.chmod(fake, 0o644)
-        self.assertEqual(native.host_root(Rt(), cache, top)[0], sif)      # built once per layout
+        self.assertEqual(native.host_root(Rt(), [ro, cache], top)[0], sif)    # built once per layout
         os.makedirs(os.path.join(top, 'new'))
-        with self.assertRaises(Die):                                      # another layout: built again
-            native.host_root(Rt(), cache, top)
+        with self.assertRaises(Die):                                          # another layout: built again
+            native.host_root(Rt(), [ro, cache], top)
+        with self.assertRaises(Die):
+            native.host_root(Rt(), [ro], top)                                 # nowhere to build it
 
     def test_native_launch(self):
         home = os.path.join(self.tmp, 'home')
@@ -333,7 +337,7 @@ class TestBinds(TmpDir):
         # the host's directories, then the home
         self.assertRegex(o, r'%s exec --no-home --no-mount cwd( --bind /[^/ ]+)* --bind %s/n:%s ' % (fake, home, home))
         self.assertIn(' --bind /usr ', o)
-        self.assertRegex(o, r"host-root-[0-9a-f]{12}\.sif bash -c 'exec \"\$@\"' etabli true")
+        self.assertRegex(o, r"%s/n/host-root/host-root-[0-9a-f]{12}\.sif bash -c 'exec \"\$@\"' etabli true" % root)
         # without Apptainer: on the host, as with home = host
         c = self.cfg('[paths]\nroot = %s\n[run]\napptainer = /nonexistent/apptainer\n' % root)
         out = io.StringIO()
@@ -630,7 +634,9 @@ class TestNative(TmpDir):
         self.assertFalse(native.usable('envmodules', '3.2.10'))
 
     def test_init_and_use(self):
-        cfg = self.cfg('[paths]\nroot = %s/root\ntmp = %s/tmp\n' % (self.tmp, self.tmp))
+        # without Apptainer: on the host
+        cfg = self.cfg('[paths]\nroot = %s/root\ntmp = %s/tmp\n[run]\napptainer = /nonexistent/apptainer\n'
+                       % (self.tmp, self.tmp))
         with self.assertRaises(Die):
             native.init(cfg, 'old-native', self.fake_modules('3.2.10'))     # Environment Modules 3.2: refused
         init = self.fake_modules('5.7.0')
@@ -666,6 +672,25 @@ class TestNative(TmpDir):
         b.prepare('/t.tgz')
         info = json.loads(read_text(os.path.join(b.meta, 'info.json')))
         self.assertEqual((info['revision'], info['image']), ('native', None))
+        # with Apptainer: the skeleton is built by init, the steps run in it, with the label's home
+        home = os.path.join(self.tmp, 'home')
+        os.makedirs(os.path.join(home, '.ssh'))
+        os.environ['HOME'] = home
+        fake = self.write_file('apptainer', '#!/bin/sh\ntouch "$3"\n')
+        os.chmod(fake, 0o755)
+        cfg = self.cfg('[paths]\nroot = %s/root\ntmp = %s/tmp\n[run]\napptainer = %s\n' % (self.tmp, self.tmp, fake))
+        lab = image.Label(cfg, 'test-native')
+        native.init(cfg, 'test-native', init, force=True)
+        self.assertEqual(len([f for f in os.listdir(os.path.join(lab.dir, 'host-root')) if f.endswith('.sif')]), 1)
+        rt = runtime.for_label(cfg, lab)
+        self.assertIsInstance(rt, runtime.HostRoot)
+        b = install.Build(cfg, cat, lab, cat.core_lib('ucx', '1.17.0'), None, None)
+        a = ' '.join(b.argv(['true']))
+        self.assertTrue(a.startswith('%s exec --no-home --no-mount cwd --cleanenv --bind /' % fake), a)
+        for spec in ('%s/test-native:%s' % (home, home), '%s/.ssh:%s/.ssh' % (home, home), '%s/tmp' % self.tmp):
+            self.assertIn(' --bind %s ' % spec, a)
+        self.assertRegex(a, r'/host-root/host-root-[0-9a-f]{12}\.sif true$')
+        self.assertIn('APPTAINERENV_USER', b.rt.host_env(container=b.container_env(), clean=True))
         # an existing native label is kept; an image label cannot become native
         native.init(cfg, 'test-native', self.fake_modules('5.6.0'))
         self.assertEqual(lab.native_info()['modules']['version'], '5.7.0')

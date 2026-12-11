@@ -3,15 +3,19 @@
 import json
 import os
 
-from .util import die, run
+from .util import die, run, warn
 
 
 class Singularity(object):
+    """exec_argv takes the same request in every runtime: the command, binds, the starting directory, GPUs, a clean
+    environment, and the home, a pair (host directory, home in the container) or None (the runtime's default)."""
 
     command = 'singularity'
     env_prefix = 'SINGULARITYENV_'
     tmp_variable = 'SINGULARITY_TMPDIR'
     image_suffix = '.sif'
+    # a container: binds and the home are the runtime's (Native: the host's)
+    isolates = True
 
     def __init__(self, cfg):
         self.cfg = cfg
@@ -73,15 +77,19 @@ class Singularity(object):
         if gpu:
             cmd.append('--nv')
         if home:
-            # <host directory>:<home in the container>; not the current directory, which the runtime mounts by
-            # itself (etabli mounts it when it is not in the hidden part of the home)
-            cmd += ['--home', home, '--no-mount', 'cwd']
+            # not the current directory, which the runtime mounts by itself (etabli mounts it when it is not in the
+            # hidden part of the home)
+            cmd += ['--home', '%s:%s' % home, '--no-mount', 'cwd']
         for b in binds:
             cmd += ['--bind', b]
         if pwd:
             cmd += ['--pwd', pwd]
         cmd.append(image)
         return cmd + list(argv)
+
+    def home_paths(self, home):
+        """The paths of the home in the container, all to cover with the label's home."""
+        return [home]
 
 
 class Apptainer(Singularity):
@@ -96,6 +104,7 @@ class Native(object):
 
     command = None
     env_prefix = ''
+    isolates = False
     # the variables of the host kept in a clean environment (builds): enough to find the system's tools
     CLEAN_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
 
@@ -120,40 +129,81 @@ class Native(object):
             return ['/bin/sh', '-c', 'cd "$0" && exec "$@"', pwd] + list(argv)
         return list(argv)
 
+    def home_paths(self, home):
+        return [home]
+
 
 class HostRoot(Apptainer):
-    """Apptainer on a skeleton of the host's root (native.host_root), the host's directories bound on it: the host's
-    system, with the home of the label in place of the user's (home = label)."""
+    """A native label's runtime with home = label: the host's system in Apptainer, on a skeleton of the host's root
+    (native.host_root) with the host's directories bound on it. Only the home differs from the host."""
+
+    def __init__(self, cfg, lab):
+        Apptainer.__init__(self, cfg)
+        self.lab = lab
 
     def exec_argv(self, image, argv, binds=(), pwd=None, gpu=False, shell=False, cleanenv=False, home=None):
-        # no --home: the home is a bind, mounted before the kept entries (--home is mounted after the binds);
-        # GPUs: the host's /dev and libraries
-        cmd = [self.command, 'exec', '--no-home', '--no-mount', 'cwd']
-        for b in binds:
+        # image: none, the skeleton is the image; home: required (the skeleton's /home is empty); GPUs: the host's
+        # /dev and libraries
+        from .native import host_root
+        lab_home, path = home
+        caches = [os.path.join(self.lab.dir, 'host-root'), os.path.join(lab_home, '.etabli')]
+        sif, system = host_root(self, caches)
+        cmd = [self.command, 'shell' if shell else 'exec', '--no-home', '--no-mount', 'cwd']
+        if cleanenv:
+            cmd.append('--cleanenv')
+        # the home: a bind, before those in it (--home is mounted after the binds, over them)
+        for b in system + ['%s:%s' % (lab_home, h) for h in self.home_paths(path)] + list(binds):
             cmd += ['--bind', b]
         if pwd:
             cmd += ['--pwd', pwd]
-        return cmd + [image] + list(argv)
+        return cmd + [sif] + list(argv)
+
+    def home_paths(self, home):
+        # the host's /etc is bound: a home reached through a link (at ECMWF, /home -> /ec/home -> /etc/ecmwf/...) is
+        # also there by its real path
+        real = os.path.realpath(home)
+        return [home] + ([real] if real != home else [])
 
 
-def host_root_runtime(cfg):
-    """The HostRoot runtime, or None without Apptainer ([run] apptainer, default: apptainer in PATH)."""
+def apptainer_command(cfg):
+    """The full path of [run] apptainer (default: apptainer in PATH), or None."""
     import shutil
     cmd = cfg.get('run', 'apptainer', 'apptainer')
     path = cmd if os.path.isabs(cmd) else shutil.which(cmd)
-    if not path or not os.access(path, os.X_OK):
-        return None
-    rt = HostRoot(cfg)
-    rt.command = path
-    return rt
+    if path and os.access(path, os.X_OK):
+        return path
+    return None
 
 
-RUNTIMES = {'singularity': Singularity, 'apptainer': Apptainer}
+def home_mode(cfg):
+    mode = cfg.get('run', 'home', 'label')
+    if mode not in ('label', 'host'):
+        die('[run] home: expected label or host, got %r' % mode)
+    return mode
+
+
+_warned = set()
 
 
 def for_label(cfg, lab):
-    """The runtime of a label: none for a native label, else the site's."""
-    return Native(cfg) if lab.native else get(cfg)
+    """The runtime of a label: the site's for an image label. A native label: HostRoot with home = label and
+    Apptainer, otherwise none (Native: on the host, the whole home visible)."""
+    if not lab.native:
+        return get(cfg)
+    if home_mode(cfg) == 'label':
+        cmd = apptainer_command(cfg)
+        if cmd:
+            rt = HostRoot(cfg, lab)
+            rt.command = cmd
+            return rt
+        if lab.name not in _warned:
+            _warned.add(lab.name)
+            warn('[run] home = label: no Apptainer (%s) for the native label %s: on the host, the whole home visible'
+                 % (cfg.get('run', 'apptainer', 'apptainer'), lab.name))
+    return Native(cfg)
+
+
+RUNTIMES = {'singularity': Singularity, 'apptainer': Apptainer}
 
 
 def get(cfg):

@@ -3,7 +3,10 @@
     etabli native init [--label NAME] [--modules auto|own|INIT]
 
 creates <root>/<label>/native.json. Everything else (compiler add, libs install, status, debug, shell, exec) works on a
-native label as on an image label: the steps run on the host, in a clean environment, instead of in the image.
+native label as on an image label. With [run] home = label (the default) and Apptainer, the "image" is the host's own
+system: a skeleton of its root (host_root, built here in <label>/host-root), the host's directories bound on it, so that
+only the home differs from the host (runtime.HostRoot). Without Apptainer, or with home = host, the steps and commands run
+on the host itself (runtime.Native).
 
 The module command that reads etabli's modulefiles is the host's when it is Lmod or Environment Modules >= 4, otherwise
 Environment Modules, built by etabli into <label>/tools/modules/<version> (the modulefiles use Environment Modules 4+
@@ -214,6 +217,10 @@ def init(cfg, label=None, modules='auto', force=False):
             'date': time.strftime('%Y-%m-%dT%H:%M:%S'),
         }
         write_text(lab.native_file, json.dumps(rec, indent=1) + '\n')
+        rt = runtime.for_label(cfg, lab)
+        if isinstance(rt, runtime.HostRoot):
+            sif, _ = host_root(rt, [os.path.join(lab.dir, 'host-root')])
+            info('skeleton of the host\'s root for Apptainer: %s' % sif)
     info('native label %s in %s' % (name, lab.dir))
     info('module command: %s %s (%s)' % (mod['kind'], mod['version'], mod['init']))
     info('next: etabli compiler add ... --label %s' % name)
@@ -238,21 +245,31 @@ def root_layout(top='/'):
     return dirs, links
 
 
-def host_root(rt, cache, top='/'):
+def host_root(rt, caches, top='/'):
     """A skeleton of the host's root for Apptainer (which refuses / as a container): an empty directory for each
     directory of the root, its links (/bin -> usr/bin, the site's /perm -> ...), a real /home (at ECMWF a link into
-    /etc, which hides what is bound there). Built once per layout in cache: (image path, binds of the host's
-    directories)."""
+    /etc, which hides what is bound there). Built once per layout, in the first writable directory of caches (the
+    label's, then the user's): (image path, binds of the host's directories)."""
     import fcntl
     import hashlib
     dirs, links = root_layout(top)
     key = hashlib.sha1(json.dumps([dirs, links], sort_keys=True).encode()).hexdigest()[:12]
-    sif = os.path.join(cache, 'host-root-%s.sif' % key)
+    name = 'host-root-%s.sif' % key
     system = ['/%s' % d for d in dirs]
-    if os.path.isfile(sif):
-        return sif, system
-    if not os.path.isdir(cache):
-        os.makedirs(cache, 0o700)
+    for cache in caches:
+        if os.path.isfile(os.path.join(cache, name)):
+            return os.path.join(cache, name), system
+    for cache in caches:
+        try:
+            if not os.path.isdir(cache):
+                os.makedirs(cache, 0o755)
+        except OSError:
+            continue
+        if os.access(cache, os.W_OK):
+            break
+    else:
+        die('cannot build the skeleton of the host\'s root: none of %s is writable' % ', '.join(caches))
+    sif = os.path.join(cache, name)
     with open(os.path.join(cache, '.lock'), 'w') as lock:
         # the ranks of a job may all start here
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -276,6 +293,7 @@ def host_root(rt, cache, top='/'):
                 die('cannot build %s: %s' % (sif, e))
             if p.returncode != 0:
                 die('cannot build %s:\n%s' % (sif, p.stdout))
+            os.chmod(tmp, 0o644)
             os.rename(tmp, sif)
         finally:
             shutil.rmtree(sk, ignore_errors=True)
