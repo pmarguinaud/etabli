@@ -80,13 +80,10 @@ class TestConfig(TmpDir):
                     os.environ[k] = v
 
     def test_missing_env_variable(self):
-        saved = os.environ.pop('HPCPERM', None)
-        try:
-            with self.assertRaises(Die):
-                config.Config('ecmwf').get('paths', 'root')
-        finally:
-            if saved is not None:
-                os.environ['HPCPERM'] = saved
+        os.environ.pop('ETABLI_TEST_UNSET', None)
+        c = self.cfg('[paths]\nroot = ${env:ETABLI_TEST_UNSET}/etabli-root\n')
+        with self.assertRaisesRegex(Die, 'environment variable ETABLI_TEST_UNSET is not set'):
+            c.root()
 
 
 class TestManifest(unittest.TestCase):
