@@ -97,7 +97,8 @@ and in the container: work there, or outside your home (`/scratch`).
 * `~/<label>/.etabli` is etabli's: the container's home (`home`, with empty mount points) and, for a native label, maybe a
   skeleton of the host.
 * Your administrators may turn this off (`[run] home = host` in the site file): then the container sees your whole home.
-* Without an image (a *native* label, as at ECMWF), the same applies: `etabli shell` and `exec` run the host's system in Apptainer.
+* Without an image (a *native* label, as at ECMWF), the same applies: `etabli shell` and `exec` run the host's system in Apptainer
+  or SingularityCE (without either, they run on the host, your whole home visible, with a warning).
   Each `etabli exec` takes a couple of seconds more.
 
 ### Personal settings

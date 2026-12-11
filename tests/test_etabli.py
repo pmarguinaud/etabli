@@ -374,18 +374,27 @@ class TestBinds(TmpDir):
         fake = self.write_file('apptainer', '#!/bin/sh\ntouch "$3"\n')
         os.chmod(fake, 0o755)
         os.environ['HOME'] = home
-        c = self.cfg('[paths]\nroot = %s\n[run]\napptainer = %s\n' % (root, fake))
+        c = self.cfg('[paths]\nroot = %s\n[run]\nhost_runtime = %s\n' % (root, fake))
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             run.exec_(c, ['true'], print_only=True)
         o = out.getvalue()
         self.assertIn('APPTAINERENV_ETABLI_HOME_LABEL=%s/n' % home, o)
         # the host's directories, then the home
-        self.assertRegex(o, r'%s exec --no-home --no-mount cwd( --bind /[^/ ]+)* --bind %s/n/.etabli/home:%s ' % (fake, home, home))
+        self.assertRegex(o, r'%s exec --home %s --no-mount home,cwd( --bind /[^/ ]+)* --bind %s/n/.etabli/home:%s ' % (fake, home, home, home))
         self.assertIn(' --bind /usr ', o)
         self.assertRegex(o, r"%s/n/host-root/host-root-[0-9a-f]{12}\.sif bash -c 'exec \"\$@\"' etabli true" % root)
+        # SingularityCE: its own variable prefix
+        sing = self.write_file('bin/singularity', '#!/bin/sh\ntouch "$3"\n')
+        os.chmod(sing, 0o755)
+        c = self.cfg('[paths]\nroot = %s\n[run]\nhost_runtime = /nonexistent/apptainer %s\n' % (root, sing))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            run.exec_(c, ['true'], print_only=True)
+        self.assertIn('SINGULARITYENV_ETABLI_HOME_LABEL=', out.getvalue())
+        self.assertIn('%s exec --home ' % sing, out.getvalue())
         # without Apptainer: on the host, as with home = host
-        c = self.cfg('[paths]\nroot = %s\n[run]\napptainer = /nonexistent/apptainer\n' % root)
+        c = self.cfg('[paths]\nroot = %s\n[run]\nhost_runtime = /nonexistent/apptainer\n' % root)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             run.exec_(c, ['true'], print_only=True)
@@ -681,7 +690,7 @@ class TestNative(TmpDir):
 
     def test_init_and_use(self):
         # without Apptainer: on the host
-        cfg = self.cfg('[paths]\nroot = %s/root\ntmp = %s/tmp\n[run]\napptainer = /nonexistent/apptainer\n'
+        cfg = self.cfg('[paths]\nroot = %s/root\ntmp = %s/tmp\n[run]\nhost_runtime = /nonexistent/apptainer\n'
                        % (self.tmp, self.tmp))
         with self.assertRaises(Die):
             native.init(cfg, 'old-native', self.fake_modules('3.2.10'))     # Environment Modules 3.2: refused
@@ -724,7 +733,7 @@ class TestNative(TmpDir):
         os.environ['HOME'] = home
         fake = self.write_file('apptainer', '#!/bin/sh\ntouch "$3"\n')
         os.chmod(fake, 0o755)
-        cfg = self.cfg('[paths]\nroot = %s/root\ntmp = %s/tmp\n[run]\napptainer = %s\n' % (self.tmp, self.tmp, fake))
+        cfg = self.cfg('[paths]\nroot = %s/root\ntmp = %s/tmp\n[run]\nhost_runtime = %s\n' % (self.tmp, self.tmp, fake))
         lab = image.Label(cfg, 'test-native')
         native.init(cfg, 'test-native', init, force=True)
         self.assertEqual(len([f for f in os.listdir(os.path.join(lab.dir, 'host-root')) if f.endswith('.sif')]), 1)
@@ -732,7 +741,7 @@ class TestNative(TmpDir):
         self.assertIsInstance(rt, runtime.HostRoot)
         b = install.Build(cfg, cat, lab, cat.core_lib('ucx', '1.17.0'), None, None)
         a = ' '.join(b.argv(['true']))
-        self.assertTrue(a.startswith('%s exec --no-home --no-mount cwd --cleanenv --bind /' % fake), a)
+        self.assertTrue(a.startswith('%s exec --home %s --no-mount home,cwd --cleanenv --bind /' % (fake, home)), a)
         for spec in ('%s/test-native/.etabli/home:%s' % (home, home), '%s/.ssh:%s/.ssh' % (home, home), '%s/tmp' % self.tmp):
             self.assertIn(' --bind %s ' % spec, a)
         self.assertRegex(a, r'/host-root/host-root-[0-9a-f]{12}\.sif true$')

@@ -125,7 +125,7 @@ Singularity and Apptainer, which take the same options. A later Podman/Enroot/Ch
 class there and an image format (`.sif`, `.sqsh`, OCI). The label, revision and manifest logic does not change.
 
 Every runtime takes the same request: the command, binds, the starting directory, GPUs, a clean environment, and the home (the
-label's directory and `$HOME`). A native label has one of two runtimes: `HostRoot` (Apptainer on a skeleton of the host's root,
+label's directory and `$HOME`). A native label has one of two runtimes: `HostRoot` (Apptainer or SingularityCE on a skeleton of the host's root,
 the host's directories bound on it: a container whose system is the host's), or `Native` (no container: on the host, binds and
 home ignored), without Apptainer or with `[run] home = host`. `shell`, `exec` and the builds ask the runtime, not the kind of
 label.

@@ -424,23 +424,26 @@ module load nvhpc/26.11
 or, on a host without a usable module command, `source <root>/<label>/tools/modules/5.7.0/init/bash` first. `etabli shell --label
 <label>` and `etabli exec --label <label> -- CMD` do this for them.
 
-**A container on the host's system** (`[run] home = label`, the default, and Apptainer, `[run] apptainer`: a command in `PATH`
-or a full path): a native label is then handled as an image label. `etabli shell`/`exec` and the build steps run in a container
+**A container on the host's system** (`[run] home = label`, the default, and a runtime of `[run] host_runtime`, by default
+`apptainer singularity`: the first one found, a command in `PATH` or a full path; SingularityCE needs user namespaces, or its
+setuid install): a native label is then handled as an image label. `etabli shell`/`exec` and the build steps run in a container
 whose system is the host's, and whose home is the label's, as for images, the rest of the user's home hidden.
-Apptainer refuses `/` as a container, so `etabli native init` builds a skeleton of the host's root,
+Apptainer and SingularityCE refuse `/` as a container, so `etabli native init` builds a skeleton of the host's root,
 `<root>/<label>/host-root/host-root-<layout>.sif` (an empty directory per directory of `/`, its links, a real `/home`; 1 KB), and
 etabli binds the host's directories on it (`/usr`, `/etc`, `/opt`, `/var`...). A node whose root differs gets its own skeleton, in
 the label if it is writable, otherwise in `~/<label>/.etabli`. The container is the host, except for the home: modules, Slurm
 (`srun`, `mpirun` across nodes), the GPUs and their libraries work as on the host. The home is bound at `$HOME` and at its real path (at ECMWF, `/home` is a link into `/etc/ecmwf/nfs`), before
 what is bound in it. Each `etabli exec` costs about 2.5 s on the ECMWF login nodes.
 
-**Without Apptainer** (or with `home = host`), etabli warns, and the steps and commands run on the host itself, in a clean
+**Without either** (or with `home = host`), etabli warns, and the steps and commands run on the host itself, in a clean
 environment for the builds, the whole home visible; `--bind` is refused.
 
 Tested at ECMWF (Apptainer 1.4.5, setuid; user namespaces are disabled there): the home is the label's by every path (`/home/sor`,
 `/ec/home/sor`, the real path), `.ssh` is kept; modules and a 2-rank MPI program on a login node; on 2 A100s, an OpenACC program with
 CUDA-aware MPI, started by `mpirun` in one container and by `srun` (one container per rank); a fresh label (`native init`, `libs
 install ucx/1.17.0`, every step in Apptainer); the fallback without Apptainer.
+
+Tested on a laptop with SingularityCE 4.1.1 (user namespaces): the same container, 0.8 s per start.
 
 **Tested** on sxalgo1 (Ubuntu 24.04, no module command: Environment Modules built by etabli): Intel, ROCm, NVHPC, their libraries,
 MKL. On the ECMWF Atos HPC (Red Hat 8.10, Lmod 8.6.8): NVHPC and its libraries, an MPI + NetCDF program, an OpenACC build. **Not
