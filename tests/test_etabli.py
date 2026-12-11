@@ -413,6 +413,13 @@ class TestModules(TmpDir):
         self.assertIn('setenv NETCDF_C_ROOT $prefix', text)
         self.assertIn('prepend-path PKG_CONFIG_PATH $prefix/lib/pkgconfig', text)
         self.assertNotIn('lib64', text)
+        # UCX takes every UCX_* variable for a setting: no UCX_ROOT/UCX_DIR, but what pkg-config needs
+        ucx = cat.core_lib('ucx', '1.17.0')
+        os.makedirs(os.path.join(lab.dir, ucx.id, 'lib', 'pkgconfig'))
+        modules.write(cat, lab, ucx)
+        text = read_text(modules.path(lab, ucx))
+        self.assertNotIn('UCX_', text)
+        self.assertIn('prepend-path PKG_CONFIG_PATH $prefix/lib/pkgconfig', text)
         self.assertIn('ETABLI_LDFLAGS -Wl,-rpath,$prefix/lib', text)
         self.assertIn('prepend-path PATH', modules.host_text(cfg))
 

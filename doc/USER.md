@@ -36,7 +36,9 @@ libraries visible (run `module avail` again):
 * Library modules load what they need: `module load netcdf-fortran` also loads `netcdf-c` and `hdf5`.
 * Compilers conflict with each other: `module purge` before switching.
 * Each library module sets `<NAME>_ROOT` (e.g. `HDF5_ROOT`, `NETCDF_C_ROOT`), `PATH`, `LD_LIBRARY_PATH`, `PKG_CONFIG_PATH` and
-  `CMAKE_PREFIX_PATH`, so CMake's `find_package`, `pkg-config`, `nc-config`/`nf-config` and `h5fc` find them.
+  `CMAKE_PREFIX_PATH`, so CMake's `find_package`, `pkg-config`, `nc-config`/`nf-config` and `h5fc` find them. Except `ucx`:
+  UCX takes every `UCX_*` variable for one of its settings, and warns at each run about those it does not know; its prefix is
+  `pkg-config --variable=prefix ucx`.
 * Compiler modules set `CC`, `CXX`, `FC`.
 * `ETABLI_LDFLAGS` collects `-Wl,-rpath,<dir>` for every loaded module: add it to your link flags so that your programs run
   without the modules (section 2).

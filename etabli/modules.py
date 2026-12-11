@@ -41,6 +41,11 @@ def _var(name):
     return name.upper().replace('-', '_')
 
 
+# libraries that take every <NAME>_* variable for a setting of their own: no <NAME>_ROOT/<NAME>_DIR (UCX warns at each
+# run about variables it does not know); pkg-config --variable=prefix <name> gives their prefix
+NO_ROOT_VARS = ('ucx',)
+
+
 def compiler_text(cat, lab, comp, prefix):
     tpl = os.path.join(TEMPLATES, comp.name + '.tcl')
     if not os.path.isfile(tpl):
@@ -77,8 +82,9 @@ def lib_text(lab, comp, prefix):
     for r in comp.requires:
         s += 'prereq %s\n' % r.module
     s += '\nset prefix %s\n' % prefix
-    v = _var(comp.name)
-    s += 'setenv %s_ROOT $prefix\nsetenv %s_DIR $prefix\n' % (v, v)
+    if comp.name not in NO_ROOT_VARS:
+        v = _var(comp.name)
+        s += 'setenv %s_ROOT $prefix\nsetenv %s_DIR $prefix\n' % (v, v)
     if os.path.isfile(tpl):
         with open(tpl) as f:
             s += f.read().replace('@PREFIX@', prefix).replace('@VERSION@', comp.version).rstrip() + '\n'

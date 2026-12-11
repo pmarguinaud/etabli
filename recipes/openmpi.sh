@@ -14,9 +14,12 @@ step_configure ()
   then
     pmix=--with-pmix=internal
   fi
+  # the ucx module sets no UCX_ROOT (UCX would warn about it at each run): its prefix from pkg-config
+  local ucx
+  ucx=$(pkg-config --variable=prefix ucx) && [ -n "$ucx" ] || { echo "openmpi: pkg-config does not find ucx" >&2; return 1; }
   CFLAGS="-Wno-error=int-conversion" \
   LDFLAGS="$(etabli_compiler_ldflags)" \
-  ./configure --prefix="$PREFIX" "$pmix" --with-ucx="$UCX_ROOT" --disable-oshmem
+  ./configure --prefix="$PREFIX" "$pmix" --with-ucx="$ucx" --disable-oshmem
 }
 
 step_build ()

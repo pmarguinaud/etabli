@@ -274,7 +274,8 @@ module load rocm/24.3.0 openmpi hdf5 netcdf-c netcdf-fortran mkl
 ```
 
 Compiler modules conflict with each other. Library modules declare their prerequisites (`netcdf-fortran` → `netcdf-c` → `hdf5`;
-`openmpi` → `ucx`). Each sets `<NAME>_DIR`/`<NAME>_ROOT`, `PATH`, `LD_LIBRARY_PATH`, `PKG_CONFIG_PATH` and `CMAKE_PREFIX_PATH`. The libraries
+`openmpi` → `ucx`). Each sets `<NAME>_DIR`/`<NAME>_ROOT` (not `ucx`: UCX takes every `UCX_*` variable for one of its settings, and warns about those
+it does not know), `PATH`, `LD_LIBRARY_PATH`, `PKG_CONFIG_PATH` and `CMAKE_PREFIX_PATH`. The libraries
 keep their rpaths, so binaries run without the modules loaded.
 
 ### 5.9 Host module (Environment Modules 3.2.10 on Belenos)
