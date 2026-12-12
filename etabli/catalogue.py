@@ -8,6 +8,11 @@ A component is one thing installed below a label directory:
 
 Its modulefile is modulefiles/<module dir>/<name>/<version>, where the module dir is core for compilers and
 core libraries, and <compiler>-<version> for the libraries built with a compiler.
+
+A compiler variant is another module of an installed compiler, with other settings (nvhpc/26.11-cuda13: the CUDA 13
+of the SDK installed as nvhpc/26.11), and libraries of its own (libs/nvhpc-26.11-cuda13/...). It installs nothing
+itself: its id is the compiler's. A compiler alias is another name of the compiler's own module (nvhpc/26.11-cuda12 is
+nvhpc/26.11): the same environment and libraries.
 """
 
 import configparser
@@ -20,7 +25,11 @@ CATALOGUE = os.path.join(CODE_DIR, 'etc', 'catalogue.ini')
 RECIPES = os.path.join(CODE_DIR, 'recipes')
 
 # keys with a meaning for etabli itself; the others are passed to the recipe as ETABLI_<KEY>
-KNOWN_KEYS = ('kind', 'scope', 'url', 'file', 'index', 'pattern', 'sha256', 'recipe', 'libs', 'requires', 'disk')
+KNOWN_KEYS = ('kind', 'scope', 'url', 'file', 'index', 'pattern', 'sha256', 'recipe', 'libs', 'requires', 'disk',
+              'variants', 'aliases')
+# variant.<name> = key=value ...: the settings of a compiler variant
+VARIANT_KEY = 'variant.'
+VARIANT_RE = re.compile(r'^[A-Za-z][A-Za-z0-9_]*$')
 
 # versions are used in paths and module names
 VERSION_RE = re.compile(r'^[0-9][0-9A-Za-z.+_-]*$')
@@ -73,8 +82,10 @@ class Component(object):
         self.kind = entry.kind
         self.compiler = compiler          # Component of the compiler, for per-compiler libraries
         self.requires = []                # Components, filled by the catalogue
+        # the version installed: the compiler's, for a variant
+        self.install_version = entry.base or self.version
         if self.kind == 'compiler':
-            self.id = 'compilers/%s/%s' % (self.name, self.version)
+            self.id = 'compilers/%s/%s' % (self.name, self.install_version)
             self.module_dir = 'core'
         elif compiler is None:
             self.id = 'libs/core/%s/%s' % (self.name, self.version)
@@ -101,6 +112,7 @@ class Entry(object):
 
     def __init__(self, name, version, values, pinned=True):
         section = '%s %s' % (name, version)
+        self.base = None                  # for a variant: the version of the compiler it is a variant of
         if not VERSION_RE.match(version):
             die('catalogue: [%s] is not a valid version' % section)
         self.name, self.version = name, version
@@ -132,15 +144,40 @@ class Entry(object):
         self.recipe = recipe if '/' in recipe else os.path.join(RECIPES, recipe + '.sh')
         self.libs = self.values.get('libs', '').split()
         self.requires = self.values.get('requires', '').split()
+        self.variants = self.values.get('variants', '').split()
+        self.aliases = self.values.get('aliases', '').split()
+        if (self.variants or self.aliases) and self.kind != 'compiler':
+            die('catalogue: [%s] only a compiler has variants and aliases' % section)
+        for a in self.aliases:
+            if (not VARIANT_RE.match(a)) or (a in self.variants):
+                die('catalogue: [%s] alias %r: a name of letters, digits and _, not a variant' % (section, a))
+        for v in self.variants:
+            if not VARIANT_RE.match(v):
+                die('catalogue: [%s] variant %r: a name of letters, digits and _' % (section, v))
+            self.variant_values(v)
         try:
             self.disk = float(self.values.get('disk', '0') or 0)
         except ValueError:
             die('catalogue: [%s] disk must be a number of GB' % section)
 
+    def variant_values(self, variant):
+        """The settings of a variant: variant.<variant> = key=value ..."""
+        section = '%s %s' % (self.name, self.version)
+        text = self.values.get(VARIANT_KEY + variant)
+        if text is None:
+            die('catalogue: [%s] variant %s: no %s%s = key=value ...' % (section, variant, VARIANT_KEY, variant))
+        out = {}
+        for item in text.split():
+            k, sep, v = item.partition('=')
+            if (not sep) or (not k) or (k in KNOWN_KEYS) or k.startswith(VARIANT_KEY):
+                die('catalogue: [%s] %s%s: %r is not a key=value of a setting' % (section, VARIANT_KEY, variant, item))
+            out[k] = v
+        return out
+
     def extra(self):
         """Recipe variables: ETABLI_<KEY> for the keys etabli does not use itself."""
         return dict(('ETABLI_' + k.upper().replace('-', '_'), v)
-                    for k, v in self.values.items() if k not in KNOWN_KEYS)
+                    for k, v in self.values.items() if (k not in KNOWN_KEYS) and not k.startswith(VARIANT_KEY))
 
 
 class Catalogue(object):
@@ -189,6 +226,10 @@ class Catalogue(object):
         e = self.entries.get((name, version))
         if e is not None:
             return e
+        e = self._variant(name, version)
+        if e is not None:
+            self.entries[(name, version)] = e
+            return e
         if name in self.templates():
             e = self.entries[(name, version)] = self._make(name, version, False)
             return e
@@ -196,6 +237,34 @@ class Catalogue(object):
         if known:
             die('%s %s is not in the catalogue (known versions: %s)' % (name, version, ', '.join(known)))
         die('%s is not in the catalogue %s' % (name, self.path))
+
+    def _variant(self, name, version):
+        """<version>-<variant>, if <version> is a compiler with this variant: its Entry, else None."""
+        base, sep, variant = version.rpartition('-')
+        if not (sep and base and VARIANT_RE.match(variant)):
+            return None
+        known = ((name, base) in self.sections) or (name in self.templates())
+        if not known:
+            return None
+        b = self.entry(name, base)
+        if variant in b.aliases:
+            return b
+        if variant not in b.variants:
+            if b.variants or b.aliases:
+                die('%s %s has no variant %s (variants: %s)' % (name, base, variant, ' '.join(b.variants + b.aliases)))
+            return None
+        values = dict(b.values)
+        values.update(b.variant_values(variant))
+        for k in list(values):
+            if (k in ('variants', 'aliases')) or k.startswith(VARIANT_KEY):
+                del values[k]
+        e = Entry(name, base, values, b.pinned)
+        e.version, e.base = version, base
+        return e
+
+    def variants(self, comp):
+        """The variants of compiler comp, as Components."""
+        return [self.compiler(comp.name, '%s-%s' % (comp.version, v)) for v in comp.entry.variants]
 
     def compiler_names(self):
         names = set(n for (n, v), e in self.entries.items() if e.kind == 'compiler')

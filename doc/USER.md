@@ -52,6 +52,13 @@ default (`NVHPC_DEFAULT_CUDA=12.9`), and its `nvcc`, `CUDA_HOME` and math librar
 nvfortran -acc -gpu=cc70 ...          # = -gpu=cc70,cuda12.9
 ```
 
+`nvhpc/26.11-cuda12` is another name of `nvhpc/26.11`, the same on every machine: scripts that name the CUDA they want can use it.
+
+For newer GPUs (A100 `cc80`, H100 `cc90`), the same SDK has CUDA 13: load `nvhpc/26.11-cuda13` instead of `nvhpc/26.11`. Everything
+is then CUDA 13: the compilers' default (`NVHPC_DEFAULT_CUDA=13.4`), `nvcc`, `CUDA_HOME`, MPI (HPC-X), NCCL, NVSHMEM and the math
+libraries, and HDF5 and NetCDF are built for it. The two modules conflict: `module switch nvhpc/26.11 nvhpc/26.11-cuda13` (or
+`module purge` first). CUDA 13 does not run on V100s.
+
 On a GPU node, `etabli` detects the GPUs and makes them visible in the image.
 
 ### Files

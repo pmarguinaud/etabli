@@ -184,6 +184,25 @@ The `nvhpc` module wraps the SDK's `nvhpc-hpcx-cuda12` modulefile (catalogue key
 compilers and `nvcc`: the V100 GPUs are not supported by CUDA 13, the SDK's newest. MPI, NCCL, NVSHMEM and the math libraries are
 then their CUDA 12 builds.
 
+**Variants.** The same SDK also has CUDA 13 (13.4 in 26.11). `compiler add nvhpc 26.11` installs the SDK once, then a second module
+`nvhpc/26.11-cuda13`: the SDK's `nvhpc-hpcx-cuda13` modulefile, CUDA 13.4 as the default, and its own HDF5 and NetCDF, built with the
+CUDA 13 HPC-X (`libs/nvhpc-26.11-cuda13/...`, about 15 minutes more). The catalogue declares it in `[nvhpc]`:
+
+```ini
+variants = cuda13
+variant.cuda13 = cuda=13.4 sdk_module=nvhpc-hpcx-cuda13
+```
+
+* A version whose SDK lacks a path the variant's module would use (no `cuda/13.4`) gets no variant, with a warning; give it the
+  right values in its own section (`[nvhpc 27.1]` `variant.cuda13 = cuda=13.6 sdk_module=nvhpc-hpcx-cuda13`).
+* A site without GPU that CUDA 13 supports (Belenos, Taranis: V100) can do without: `variants =` in `[nvhpc]` of
+  `<root>/catalogue.ini`.
+* `aliases = cuda12` makes `nvhpc/26.11-cuda12` another name of `nvhpc/26.11` (a `module-alias` in
+  `modulefiles/core/nvhpc/.modulerc`), on every site, variants or not. A version whose `cuda` is not 12 should drop it
+  (`aliases =` in its section).
+* For a compiler already installed: `etabli compiler add nvhpc 26.11-cuda13` writes the variant's modulefile and builds its libraries
+  (`libs install nvhpc/26.11-cuda13` builds only the libraries). `modules refresh` rewrites the modulefiles of the variants too.
+
 ### Versions that are not in the catalogue
 
 `etabli catalogue` shows two kinds of lines: versions (`nvhpc 26.9`), and products marked `*` whose download URL is a template (or is

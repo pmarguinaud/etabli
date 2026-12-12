@@ -554,6 +554,10 @@ def install_components(cfg, cat, lab, rev, img, comps, on_failure, verbose=False
         todo.append(c)
     if not todo:
         return
+    for c in todo:
+        if (c.kind == 'compiler') and c.entry.base:
+            die('%s is a variant of %s/%s, which is not installed: etabli compiler add %s %s'
+                % (c.module, c.name, c.install_version, c.name, c.install_version))
     info('to install in %s (%s): %s' % (lab.name, image.rev_name(rev), ' '.join(c.id for c in todo)))
     # download everything first: a missing checksum or a dead link is found before hours of building
     tarballs = {}
@@ -563,6 +567,9 @@ def install_components(cfg, cat, lab, rev, img, comps, on_failure, verbose=False
         for r in c.requires + ([c.compiler] if c.compiler else []):
             if state(lab, r) != 'installed':
                 die('%s needs %s, which is not installed' % (c.id, r.id))
+        if c.compiler and c.compiler.entry.base and not os.path.isfile(modules.path(lab, c.compiler)):
+            # the modulefile of a compiler variant, loaded by the build of its libraries
+            write_variant(cat, lab, c.compiler)
         b = Build(cfg, cat, lab, c, rev, img, verbose)
         b.tarball = tarballs[c.id]
         start = None
@@ -576,19 +583,51 @@ def install_components(cfg, cat, lab, rev, img, comps, on_failure, verbose=False
             if state(lab, c) == 'partial':
                 warn('%s: removing the partial install %s' % (c.id, b.prefix))
                 remove_tree(b.prefix)
-                modules.remove(lab, c)
+                modules.remove(lab, c, cat)
             check_space(cfg, c)
             b.prepare(b.tarball)
         b.go(on_failure, start)
 
 
+def usable_variants(cat, lab, comp, warn_missing=False):
+    """The variants of compiler comp that its install has (a variant may need a CUDA that this version lacks)."""
+    out = []
+    for v in cat.variants(comp):
+        missing = modules.missing_paths(cat, lab, v)
+        if missing:
+            if warn_missing:
+                warn('%s: no variant %s: %s not in %s' % (comp.module, v.module, ' '.join(missing), comp.id))
+            continue
+        out.append(v)
+    return out
+
+
+def write_variant(cat, lab, comp):
+    missing = modules.missing_paths(cat, lab, comp)
+    if missing:
+        die('%s: %s not in %s' % (comp.module, ' '.join(missing), comp.id))
+    modules.write(cat, lab, comp)
+
+
 def compiler_add(cfg, name, version, label=None, libs=True, on_failure=None, verbose=False, resume=False):
+    """Install a compiler and its libraries, then the modulefiles and the libraries of its variants."""
     cat = Catalogue(cfg)
     comp = cat.compiler(name, version)
     lab, rev, img = select(cfg, label)
-    comps = [comp] + (cat.libs_of(comp) if libs else [])
+    mode = _failure_mode(cfg, on_failure)
     with lab.lock():
-        install_components(cfg, cat, lab, rev, img, comps, _failure_mode(cfg, on_failure), verbose, resume)
+        if comp.entry.base:
+            # a variant only: its modulefile and libraries
+            if state(lab, comp) != 'installed':
+                install_components(cfg, cat, lab, rev, img, [comp], mode, verbose, resume)
+            write_variant(cat, lab, comp)
+            install_components(cfg, cat, lab, rev, img, cat.libs_of(comp) if libs else [], mode, verbose, resume)
+            return
+        install_components(cfg, cat, lab, rev, img, [comp] + (cat.libs_of(comp) if libs else []), mode, verbose,
+                           resume)
+        for v in usable_variants(cat, lab, comp, warn_missing=True):
+            write_variant(cat, lab, v)
+            install_components(cfg, cat, lab, rev, img, cat.libs_of(v) if libs else [], mode, verbose, resume)
 
 
 def libs_install(cfg, specs, only=None, label=None, on_failure=None, verbose=False, resume=False):

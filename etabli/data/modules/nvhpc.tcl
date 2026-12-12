@@ -3,7 +3,7 @@ set sdk    $prefix/Linux_x86_64/@VERSION@
 
 # One of the SDK's own modulefiles (catalogue: sdk_module). nvhpc-hpcx-cuda12: compilers, and CUDA, math libraries,
 # NCCL, NVSHMEM and HPC-X (OpenMPI + UCX) of CUDA 12. V100 (sm_70) is not supported by CUDA 13, the SDK's newest,
-# which its plain nvhpc modulefile uses.
+# which its plain nvhpc modulefile uses; the variant nvhpc/<version>-cuda13 uses nvhpc-hpcx-cuda13.
 source $prefix/modulefiles/@SDK_MODULE@/@VERSION@
 
 # default CUDA of the compilers (-gpu=cudaXX.Y)

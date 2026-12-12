@@ -27,14 +27,41 @@ def path(lab, comp):
     return os.path.join(lab.dir, 'modulefiles', comp.module_dir, comp.name, comp.version)
 
 
-def remove(lab, comp):
+def remove(lab, comp, cat=None):
     p = path(lab, comp)
     if os.path.lexists(p):
         os.unlink(p)
+    if (cat is not None) and (comp.kind == 'compiler'):
+        write_aliases(cat, lab, comp.name)
+
+
+def write_aliases(cat, lab, name):
+    """modulefiles/core/<name>/.modulerc: the aliases of the versions of compiler name whose modulefile is there
+    (module-alias nvhpc/26.11-cuda12 nvhpc/26.11), read by Environment Modules and Lmod."""
+    from .util import Die
+    d = os.path.join(lab.dir, 'modulefiles', 'core', name)
+    rc = os.path.join(d, '.modulerc')
+    lines = []
+    for v in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if v.startswith('.'):
+            continue
+        try:
+            e = cat.entry(name, v)
+        except Die:
+            continue
+        if e.base or (e.version != v):
+            continue
+        lines += ['module-alias %s/%s-%s %s/%s' % (name, v, a, name, v) for a in e.aliases]
+    if lines:
+        write_text(rc, '#%%Module1.0\n# aliases of %s, written by etabli %s\n%s\n' % (name, __version__, '\n'.join(lines)),
+                   0o644)
+    elif os.path.lexists(rc):
+        os.unlink(rc)
 
 
 def _header(comp):
-    return '#%%Module1.0\n# %s, written by etabli %s\n\n' % (comp.id, __version__)
+    what = comp.id + ((', variant %s' % comp.module) if comp.entry.base else '')
+    return '#%%Module1.0\n# %s, written by etabli %s\n\n' % (what, __version__)
 
 
 def _var(name):
@@ -55,7 +82,7 @@ def compiler_text(cat, lab, comp, prefix):
     subst = {
         'PREFIX': prefix,
         'NAME': comp.name,
-        'VERSION': comp.version,
+        'VERSION': comp.install_version,
         'LIBMODULES': os.path.join(lab.dir, 'modulefiles', comp.tag),
     }
     for k, v in comp.entry.values.items():
@@ -71,6 +98,31 @@ def compiler_text(cat, lab, comp, prefix):
     s += body.rstrip() + '\n\n'
     s += '# libraries built with this compiler\nmodule use %s\n' % subst['LIBMODULES']
     return s
+
+
+def _tcl_paths(text):
+    """The paths a compiler modulefile uses, with its `set` variables resolved: those of source, setenv and
+    prepend-path that start with a variable or /."""
+    tvars = {}
+    out = []
+    for line in text.split('\n'):
+        words = line.split()
+        if (len(words) == 3) and (words[0] == 'set'):
+            tvars[words[1]] = re.sub(r'\$(\w+)', lambda m: tvars.get(m.group(1), m.group(0)), words[2])
+            continue
+        if (len(words) < 2) or (words[0] not in ('source', 'setenv', 'prepend-path')):
+            continue
+        w = re.sub(r'\$(\w+)', lambda m: tvars.get(m.group(1), m.group(0)), words[-1])
+        if w.startswith('/') and '$' not in w:
+            out.append(w)
+    return out
+
+
+def missing_paths(cat, lab, comp):
+    """For a compiler variant: the paths of its modulefile that are not in the installed compiler (a CUDA that this
+    version of the SDK does not have)."""
+    text = compiler_text(cat, lab, comp, os.path.join(lab.dir, comp.id))
+    return [p for p in _tcl_paths(text) if (os.path.join(lab.dir, comp.id) in p) and not os.path.exists(p)]
 
 
 def lib_text(lab, comp, prefix):
@@ -119,8 +171,13 @@ def refresh(cfg, cat, label=None):
         for cid in install._installed_tree(lab):
             if not os.path.isfile(os.path.join(lab.dir, cid, install.MARKER)):
                 continue
-            write(cat, lab, install._component_from_id(cat, cid))
+            comp = install._component_from_id(cat, cid)
+            write(cat, lab, comp)
             n += 1
+            if comp.kind == 'compiler':
+                for v in install.usable_variants(cat, lab, comp):
+                    write(cat, lab, v)
+                    n += 1
     info('%d modulefile(s) rewritten' % n)
 
 
@@ -274,7 +331,9 @@ def write(cat, lab, comp):
     p = path(lab, comp)
     os.makedirs(os.path.dirname(p), exist_ok=True)
     write_text(p, text, 0o644)
-    info('%s: modulefile %s' % (comp.id, p))
+    if (comp.kind == 'compiler') and not comp.entry.base:
+        write_aliases(cat, lab, comp.name)
+    info('%s: modulefile %s' % (comp.id + ((' (%s)' % comp.module) if comp.entry.base else ''), p))
 
 
 # --- host module ------------------------------------------------------------------

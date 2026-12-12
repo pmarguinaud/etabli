@@ -682,6 +682,67 @@ class TestModules(TmpDir):
         self.assertIn('ETABLI_LDFLAGS -Wl,-rpath,$prefix/lib', text)
         self.assertIn('prepend-path PATH', modules.host_text(cfg))
 
+    def test_variants(self):
+        cfg = self.cfg('[paths]\nroot = %s/root\n' % self.tmp)
+        cat = catalogue.Catalogue()
+        lab = image.Label(cfg, 'ubuntu-26.04-20260610')
+        nv = cat.compiler('nvhpc', '26.11')
+        self.assertEqual(nv.entry.variants, ['cuda13'])
+        v = cat.variants(nv)[0]
+        self.assertEqual((v.id, v.module, v.tag, v.install_version),
+                         ('compilers/nvhpc/26.11', 'nvhpc/26.11-cuda13', 'nvhpc-26.11-cuda13', '26.11'))
+        self.assertEqual(v.entry.extra()['ETABLI_CUDA'], '13.4')
+        self.assertNotIn('ETABLI_VARIANT.CUDA13', nv.entry.extra())
+        self.assertEqual(v.entry.variants, [])
+        self.assertEqual(v.entry.url, nv.entry.url)
+        self.assertEqual([c.id for c in cat.libs_of(v)][0], 'libs/nvhpc-26.11-cuda13/hdf5/1.14.6')
+        self.assertEqual(install._component_from_id(cat, 'libs/nvhpc-26.11-cuda13/netcdf-c/4.9.3').compiler.module,
+                         'nvhpc/26.11-cuda13')
+        self.assertEqual(cat.compiler('nvhpc', '27.1-cuda13').id, 'compilers/nvhpc/27.1')   # template versions too
+        with self.assertRaises(Die):
+            cat.compiler('nvhpc', '26.11-cuda11')     # not a variant
+        # its modulefile: the SDK of the compiler, the CUDA of the variant
+        modules.write(cat, lab, v)
+        text = read_text(modules.path(lab, v))
+        self.assertIn('set prefix %s/compilers/nvhpc/26.11\n' % lab.dir, text)
+        self.assertIn('source $prefix/modulefiles/nvhpc-hpcx-cuda13/26.11', text)
+        self.assertIn('# compilers/nvhpc/26.11, variant nvhpc/26.11-cuda13,', text)
+        self.assertIn('Linux_x86_64/26.11', text)
+        self.assertRegex(text, r'setenv +NVHPC_DEFAULT_CUDA 13.4')
+        self.assertIn('module use %s/modulefiles/nvhpc-26.11-cuda13' % lab.dir, text)
+        self.assertIn('setenv ETABLI_COMPILER nvhpc/26.11-cuda13', text)
+        # usable only if the install has its CUDA
+        sdk = os.path.join(lab.dir, nv.id)
+        for d in ('modulefiles/nvhpc-hpcx-cuda12', 'modulefiles/nvhpc-hpcx-cuda13', 'Linux_x86_64/26.11/cuda/12.9/bin'):
+            os.makedirs(os.path.join(sdk, d))
+        for f in ('nvhpc-hpcx-cuda12', 'nvhpc-hpcx-cuda13'):
+            self.write_file('root/%s/%s/modulefiles/%s/26.11' % (lab.name, nv.id, f), '#%Module\n')
+        self.assertEqual(install.usable_variants(cat, lab, nv), [])
+        self.assertTrue(any(p.endswith('cuda/13.4') for p in modules.missing_paths(cat, lab, v)))
+        os.makedirs(os.path.join(sdk, 'Linux_x86_64/26.11/cuda/13.4/bin'))
+        self.assertEqual([x.module for x in install.usable_variants(cat, lab, nv)], ['nvhpc/26.11-cuda13'])
+        self.assertEqual(modules.missing_paths(cat, lab, nv), [])
+        # nvhpc/26.11-cuda12: an alias of nvhpc/26.11, in a .modulerc
+        self.assertEqual(cat.compiler('nvhpc', '26.11-cuda12').module, 'nvhpc/26.11')
+        self.assertEqual(cat.libs_of(cat.compiler('nvhpc', '26.11-cuda12'))[0].id, 'libs/nvhpc-26.11/hdf5/1.14.6')
+        rc = os.path.join(lab.dir, 'modulefiles', 'core', 'nvhpc', '.modulerc')
+        self.assertFalse(os.path.exists(rc))            # nvhpc/26.11 not written yet
+        modules.write(cat, lab, nv)
+        self.assertEqual(read_text(rc).split('\n')[2], 'module-alias nvhpc/26.11-cuda12 nvhpc/26.11')
+        self.assertEqual(read_text(rc).count('module-alias'), 1)          # none for the variant
+        modules.remove(lab, nv, cat)
+        self.assertFalse(os.path.exists(rc))
+        # a site without variants
+        os.environ['ETABLI_CATALOGUE'] = os.path.join(self.tmp, 'novar.ini')
+        self.write_file('novar.ini', '[nvhpc]\nvariants =\n')
+        self.assertEqual(catalogue.Catalogue().variants(catalogue.Catalogue().compiler('nvhpc', '26.11')), [])
+        self.write_file('novar.ini', '[nvhpc]\naliases = cuda13\n')
+        with self.assertRaises(Die):
+            catalogue.Catalogue()                       # an alias that is a variant
+        self.write_file('novar.ini', '[nvhpc]\nvariants = cuda14\n')
+        with self.assertRaises(Die):
+            catalogue.Catalogue()                       # no variant.cuda14
+
 
 
 class TestNative(TmpDir):

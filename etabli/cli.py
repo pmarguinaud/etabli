@@ -76,11 +76,16 @@ def _cmd_catalogue(cfg, a):
     cat = Catalogue(cfg)
     for f in cat.files:
         print('# %s' % f)
-    rows = [(e.kind, e.scope, n, v, e.libs, e.requires, '' if e.sha256 else '  [no sha256]')
+    def variants(vs, als):
+        return (('  [variants: %s]' % ' '.join(vs)) if vs else '') + (('  [aliases: %s]' % ' '.join(als)) if als else '')
+    rows = [(e.kind, e.scope, n, v, e.libs, e.requires,
+             ('' if e.sha256 else '  [no sha256]') + variants(e.variants, e.aliases))
             for (n, v), e in cat.entries.items()]
     for n, d in cat.templates().items():
         rows.append((d.get('kind', ''), d.get('scope', 'compiler'), n, '*', d.get('libs', '').split(),
-                     d.get('requires', '').split(), '  [any version: %s]' % (d.get('url') or d['index'].rstrip('/') + '/' + d['pattern'])))
+                     d.get('requires', '').split(), '  [any version: %s]%s' % (d.get('url') or d['index'].rstrip('/') + '/' + d['pattern'],
+                                                                         variants(d.get('variants', '').split(),
+                                                                                  d.get('aliases', '').split()))))
     for kind, scope, n, v, libs, requires, note in sorted(rows, key=lambda r: (r[0] != 'compiler', r[2], r[3])):
         what = kind if kind in ('compiler', 'tool') else '%s lib' % scope
         extra = ('libs: ' + ' '.join(libs)) if libs else (('requires: ' + ' '.join(requires)) if requires else '')
@@ -180,7 +185,9 @@ def parser():
 
     cmp_ = sub.add_parser('compiler', help='install compilers')
     csub = cmp_.add_subparsers(dest='compiler_command', metavar='action')
-    s = csub.add_parser('add', help='install a compiler, its libraries (unless --no-libs) and their modulefiles')
+    s = csub.add_parser('add', help='install a compiler, its libraries (unless --no-libs) and their modulefiles, '
+                       'then its variants (nvhpc/26.11-cuda13) and their libraries; '
+                       'a variant alone (version 26.11-cuda13) needs its compiler installed')
     s.add_argument('name')
     s.add_argument('version')
     s.add_argument('--no-libs', action='store_true', help='the compiler only')
