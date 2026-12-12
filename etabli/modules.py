@@ -37,8 +37,8 @@ def remove(lab, comp, cat=None):
 
 def write_aliases(cat, lab, name):
     """modulefiles/core/<name>/.modulerc: the aliases of the versions of compiler name whose modulefile is there
-    (module-alias nvhpc/26.11-cuda12 nvhpc/26.11), and the newest of these versions as the default when there are
-    variants (else `module load nvhpc` could take nvhpc/26.11-cuda13), read by Environment Modules and Lmod."""
+    (module-alias nvhpc/26.11-cuda12.9 nvhpc/26.11), and the newest of these versions as the default when there are
+    variants (else `module load nvhpc` could take nvhpc/26.11-cuda13.4), read by Environment Modules and Lmod."""
     from .util import Die
     d = os.path.join(lab.dir, 'modulefiles', 'core', name)
     rc = os.path.join(d, '.modulerc')
@@ -187,10 +187,33 @@ def refresh(cfg, cat, label=None):
             write(cat, lab, comp)
             n += 1
             if comp.kind == 'compiler':
+                kept = set()
                 for v in install.usable_variants(cat, lab, comp):
                     write(cat, lab, v)
+                    kept.add(v.version)
                     n += 1
+                if remove_old_variants(lab, comp, kept):
+                    write_aliases(cat, lab, comp.name)
     info('%d modulefile(s) rewritten' % n)
+
+
+def remove_old_variants(lab, comp, kept):
+    """Remove the modulefiles that etabli wrote for variants of compiler comp that are not in kept (renamed, or no
+    longer in the catalogue); True if any."""
+    d = os.path.dirname(path(lab, comp))
+    done = False
+    for v in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        p = os.path.join(d, v)
+        if (not v.startswith(comp.version + '-')) or (v in kept) or not os.path.isfile(p):
+            continue
+        with open(p) as f:
+            head = f.read(512)
+        if not re.search(r'^# %s, variant \S+, written by etabli ' % re.escape(comp.id), head, re.M):
+            continue
+        os.unlink(p)
+        info('%s: modulefile %s removed (no variant %s in the catalogue)' % (comp.id, p, v))
+        done = True
+    return done
 
 
 # --- native labels ----------------------------------------------------------------

@@ -186,8 +186,8 @@ def parser():
     cmp_ = sub.add_parser('compiler', help='install compilers')
     csub = cmp_.add_subparsers(dest='compiler_command', metavar='action')
     s = csub.add_parser('add', help='install a compiler, its libraries (unless --no-libs) and their modulefiles, '
-                       'then the modulefiles of its variants (nvhpc/26.11-cuda13), which share its libraries; '
-                       'a variant alone (version 26.11-cuda13) needs its compiler installed')
+                       'then the modulefiles of its variants (nvhpc/26.11-cuda13.4), which share its libraries; '
+                       'a variant alone (version 26.11-cuda13.4) needs its compiler installed')
     s.add_argument('name')
     s.add_argument('version')
     s.add_argument('--no-libs', action='store_true', help='the compiler only')

@@ -9,9 +9,9 @@ A component is one thing installed below a label directory:
 Its modulefile is modulefiles/<module dir>/<name>/<version>, where the module dir is core for compilers and
 core libraries, and <compiler>-<version> for the libraries built with a compiler.
 
-A compiler variant is another module of an installed compiler, with other settings (nvhpc/26.11-cuda13: the CUDA 13
+A compiler variant is another module of an installed compiler, with other settings (nvhpc/26.11-cuda13.4: the CUDA 13
 of the SDK installed as nvhpc/26.11). It installs nothing: its id is the compiler's, and its libraries are the
-compiler's (libs/nvhpc-26.11/...; built with neither MPI nor CUDA, they do not depend on the settings of a variant). A compiler alias is another name of the compiler's own module (nvhpc/26.11-cuda12 is
+compiler's (libs/nvhpc-26.11/...; built with neither MPI nor CUDA, they do not depend on the settings of a variant). A compiler alias is another name of the compiler's own module (nvhpc/26.11-cuda12.9 is
 nvhpc/26.11): the same environment and libraries.
 """
 
@@ -29,7 +29,7 @@ KNOWN_KEYS = ('kind', 'scope', 'url', 'file', 'index', 'pattern', 'sha256', 'rec
               'variants', 'aliases')
 # variant.<name> = key=value ...: the settings of a compiler variant
 VARIANT_KEY = 'variant.'
-# a variant or alias name: words of letters, digits, _ and ., joined by - (cuda12-hpcx2.20)
+# a variant or alias name: words of letters, digits, _ and ., joined by - (cuda12.9-hpcx2.20)
 VARIANT_RE = re.compile(r'^[A-Za-z][A-Za-z0-9_.]*(-[A-Za-z0-9_.]+)*$')
 
 # versions are used in paths and module names
