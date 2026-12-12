@@ -206,9 +206,10 @@ newest version (`nvhpc/26.11`) the default of `module load nvhpc`.
   gets other names.
 * A site without GPU that CUDA 13 supports (Belenos, Taranis: V100) can do without it: `variants = cuda12.9-hpcx2.20` in `[nvhpc]` of
   `<root>/catalogue.ini` (`variants =`: none).
-* `aliases = cuda12.9 cuda12.9-hpcx2.50` makes `nvhpc/26.11-cuda12.9` and `nvhpc/26.11-cuda12.9-hpcx2.50` other names of `nvhpc/26.11` (a `module-alias` in
-  `modulefiles/core/nvhpc/.modulerc`), on every site, variants or not. A version whose `cuda` or latest HPC-X differ should
-  change them (`aliases = ...` in its section).
+* `aliases = cuda12.9 cuda12.9-hpcx2.50 cuda13.4-hpcx2.50=cuda13.4` makes `nvhpc/26.11-cuda12.9` and `nvhpc/26.11-cuda12.9-hpcx2.50`
+  other names of `nvhpc/26.11`, and `nvhpc/26.11-cuda13.4-hpcx2.50` another name of the variant `nvhpc/26.11-cuda13.4` (CUDA 13.4 has
+  only HPC-X 2.50): `module-alias` lines in `modulefiles/core/nvhpc/.modulerc`. The alias of a variant is left out where the variant
+  is not (Belenos). A version whose CUDA or HPC-X differ should change them (`aliases = ...` in its section).
 * For a compiler already installed: `etabli compiler add nvhpc 26.11-cuda13.4` writes the variant's modulefile (and builds the
   compiler's libraries if they are missing). `modules refresh` rewrites the modulefiles of the variants too, and removes those of
   variants no longer in the catalogue (a renamed or dropped variant).

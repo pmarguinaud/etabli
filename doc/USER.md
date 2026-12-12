@@ -60,7 +60,7 @@ The SDK has two MPI libraries for CUDA 12.9, HPC-X 2.50 (Open MPI 5.0) and HPC-X
 |---|---|---|
 | `nvhpc/26.11` = `nvhpc/26.11-cuda12.9` = `nvhpc/26.11-cuda12.9-hpcx2.50` | 12.9 | 2.50 (5.0) |
 | `nvhpc/26.11-cuda12.9-hpcx2.20` | 12.9 | 2.20 (4.1) |
-| `nvhpc/26.11-cuda13.4` | 13.4 | 2.50 (5.0) |
+| `nvhpc/26.11-cuda13.4` = `nvhpc/26.11-cuda13.4-hpcx2.50` | 13.4 | 2.50 (5.0) |
 
 They share the same HDF5 and NetCDF (serial: they use neither MPI nor CUDA); `module load nvhpc` loads `nvhpc/26.11`.
 

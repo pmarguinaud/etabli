@@ -152,12 +152,19 @@ class Entry(object):
         self.libs = self.values.get('libs', '').split()
         self.requires = self.values.get('requires', '').split()
         self.variants = self.values.get('variants', '').split()
-        self.aliases = self.values.get('aliases', '').split()
+        # aliases: <alias> names the compiler's own module, <alias>=<variant> a variant (ignored without the variant)
+        self.alias_targets = {}
+        for item in self.values.get('aliases', '').split():
+            a, sep, t = item.partition('=')
+            if (not VARIANT_RE.match(a)) or (a in self.variants) or (sep and not VARIANT_RE.match(t)):
+                die('catalogue: [%s] alias %r: <alias> or <alias>=<variant>, names of letters, digits, _ and . joined '
+                    'by -, an alias not a variant' % (section, item))
+            if (not sep) or (t in self.variants):
+                self.alias_targets[a] = t
+        self.aliases = [a for a in (i.partition('=')[0] for i in self.values.get('aliases', '').split())
+                        if a in self.alias_targets]
         if (self.variants or self.aliases) and self.kind != 'compiler':
             die('catalogue: [%s] only a compiler has variants and aliases' % section)
-        for a in self.aliases:
-            if (not VARIANT_RE.match(a)) or (a in self.variants):
-                die('catalogue: [%s] alias %r: letters, digits, _ and . joined by -, not a variant' % (section, a))
         for v in self.variants:
             if not VARIANT_RE.match(v):
                 die('catalogue: [%s] variant %r: letters, digits, _ and . joined by -' % (section, v))
@@ -260,7 +267,8 @@ class Catalogue(object):
             except Die:
                 continue
             if variant in b.aliases:
-                return b
+                t = b.alias_targets[variant]
+                return self.entry(name, '%s-%s' % (base, t)) if t else b
             if variant in b.variants:
                 break
             if b.variants or b.aliases:

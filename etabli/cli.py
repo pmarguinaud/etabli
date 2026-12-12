@@ -79,7 +79,7 @@ def _cmd_catalogue(cfg, a):
     def variants(vs, als):
         return (('  [variants: %s]' % ' '.join(vs)) if vs else '') + (('  [aliases: %s]' % ' '.join(als)) if als else '')
     rows = [(e.kind, e.scope, n, v, e.libs, e.requires,
-             ('' if e.sha256 else '  [no sha256]') + variants(e.variants, e.aliases))
+             ('' if e.sha256 else '  [no sha256]') + variants(e.variants, e.values.get('aliases', '').split()))
             for (n, v), e in cat.entries.items()]
     for n, d in cat.templates().items():
         rows.append((d.get('kind', ''), d.get('scope', 'compiler'), n, '*', d.get('libs', '').split(),

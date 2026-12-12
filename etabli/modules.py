@@ -37,7 +37,8 @@ def remove(lab, comp, cat=None):
 
 def write_aliases(cat, lab, name):
     """modulefiles/core/<name>/.modulerc: the aliases of the versions of compiler name whose modulefile is there
-    (module-alias nvhpc/26.11-cuda12.9 nvhpc/26.11), and the newest of these versions as the default when there are
+    (module-alias nvhpc/26.11-cuda12.9 nvhpc/26.11), of those of its variants that have one too
+    (module-alias nvhpc/26.11-cuda13.4-hpcx2.50 nvhpc/26.11-cuda13.4), and the newest of these versions as the default when there are
     variants (else `module load nvhpc` could take nvhpc/26.11-cuda13.4), read by Environment Modules and Lmod."""
     from .util import Die
     d = os.path.join(lab.dir, 'modulefiles', 'core', name)
@@ -55,7 +56,10 @@ def write_aliases(cat, lab, name):
             variants = True
             continue
         bases.append(v)
-        lines += ['module-alias %s/%s-%s %s/%s' % (name, v, a, name, v) for a in e.aliases]
+        for a in e.aliases:
+            target = v + (('-' + e.alias_targets[a]) if e.alias_targets[a] else '')
+            if os.path.isfile(os.path.join(d, target)):
+                lines.append('module-alias %s/%s-%s %s/%s' % (name, v, a, name, target))
     if bases and variants:
         newest = sorted(bases, key=lambda v: [int(x) if x.isdigit() else x for x in re.split(r'[.-]', v)])[-1]
         lines.append('module-version %s/%s default' % (name, newest))
@@ -366,7 +370,7 @@ def write(cat, lab, comp):
     p = path(lab, comp)
     os.makedirs(os.path.dirname(p), exist_ok=True)
     write_text(p, text, 0o644)
-    if (comp.kind == 'compiler') and not comp.entry.base:
+    if comp.kind == 'compiler':
         write_aliases(cat, lab, comp.name)
     info('%s: modulefile %s' % (comp.id + ((' (%s)' % comp.module) if comp.entry.base else ''), p))
 

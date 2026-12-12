@@ -745,15 +745,23 @@ class TestModules(TmpDir):
         rc = os.path.join(lab.dir, 'modulefiles', 'core', 'nvhpc', '.modulerc')
         self.assertFalse(os.path.exists(rc))            # nvhpc/26.11 not written yet
         modules.write(cat, lab, nv)
-        self.assertEqual(read_text(rc).split('\n')[2:5], ['module-alias nvhpc/26.11-cuda12.9 nvhpc/26.11',
+        self.assertEqual(read_text(rc).split('\n')[2:6], ['module-alias nvhpc/26.11-cuda12.9 nvhpc/26.11',
                                                            'module-alias nvhpc/26.11-cuda12.9-hpcx2.50 nvhpc/26.11',
+                                                           'module-alias nvhpc/26.11-cuda13.4-hpcx2.50 nvhpc/26.11-cuda13.4',
                                                            'module-version nvhpc/26.11 default'])   # not a variant
-        self.assertEqual(read_text(rc).count('module-alias'), 2)          # none for the variant
+        self.assertEqual(cat.compiler('nvhpc', '26.11-cuda13.4-hpcx2.50').module, 'nvhpc/26.11-cuda13.4')
+        # the alias of a variant whose modulefile is not there: left out
+        os.unlink(modules.path(lab, v))
+        modules.write(cat, lab, nv)
+        self.assertNotIn('cuda13.4', read_text(rc))
         modules.remove(lab, nv, cat)
         self.assertFalse(os.path.exists(rc))
         # a site without variants
         os.environ['ETABLI_CATALOGUE'] = os.path.join(self.tmp, 'novar.ini')
         self.write_file('novar.ini', '[nvhpc]\nvariants =\n')
+        self.assertEqual(catalogue.Catalogue().entry('nvhpc', '26.11').aliases, ['cuda12.9', 'cuda12.9-hpcx2.50'])
+        with self.assertRaises(Die):
+            catalogue.Catalogue().compiler('nvhpc', '26.11-cuda13.4-hpcx2.50')     # no such variant here
         self.assertEqual(catalogue.Catalogue().variants(catalogue.Catalogue().compiler('nvhpc', '26.11')), [])
         self.write_file('novar.ini', '[nvhpc]\naliases = cuda13.4\n')
         with self.assertRaises(Die):
