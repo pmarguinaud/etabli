@@ -150,9 +150,10 @@ def home_specs(cfg, lab, lab_home, specs, homes):
 
     The home is <label home>/.etabli/home (the backing directory), with on it: the label home at its own path, its
     dotfiles (~/<label>/.bashrc is ~/.bashrc), the kept entries of the home (a dotfile of the label wins, unless empty),
-    then specs. A dotfile created in the home by a container is moved into the label home at the next start, to be
-    bound from there. A bind needs a mount point: created empty, in the backing directory (or the label home), and
-    recorded, so that it is not taken for the user's when it is no longer used."""
+    then specs. A dotfile directory created in the home by a container is moved into the label home at the next start, to
+    be bound from there; a single file stays in the backing directory, where it can be replaced by renaming (vim's
+    viminfo, bash's history): bound on its own, it could not. A bind needs a mount point: created empty, in the backing
+    directory (or the label home), and recorded, so that it is not taken for the user's when it is no longer used."""
     import fcntl
     real = os.path.realpath(os.path.expanduser('~'))
     meta = os.path.join(lab_home, '.etabli')
@@ -168,10 +169,12 @@ def home_specs(cfg, lab, lab_home, specs, homes):
             with open(record) as f:
                 made = set(ln.rstrip('\n') for ln in f if ln.strip())
         keep = home_keep(cfg, lab_home)
-        # dotfiles created in the home by a container: into the label home
+        # dotfile directories created in the home by a container: into the label home (single files stay)
         for n in sorted(os.listdir(backing)):
             p = os.path.join(backing, n)
             if (not n.startswith('.')) or (p in made) or (n in keep) or any(is_under(m, p) for m in made):
+                continue
+            if os.path.islink(p) or not os.path.isdir(p):
                 continue
             if os.path.lexists(os.path.join(lab_home, n)):
                 warn('%s: also in %s, which is used' % (p, lab_home))

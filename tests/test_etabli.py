@@ -251,10 +251,14 @@ class TestBinds(TmpDir):
                 self.assertTrue(os.path.isfile(os.path.join(backing, n)), n)
             self.assertFalse(os.path.lexists(os.path.join(lab_home, 'lab')))
             self.assertFalse(os.path.lexists(os.path.join(lab_home, 'root')))
-            # a dotfile made in the home by a container: moved into ~/<label>, then bound from there
+            # a dotfile directory made in the home by a container: moved into ~/<label>, then bound from there
             self.write_file('home/lab/.etabli/home/.cache/x', 'x')
             self.write_file('home/lab/.etabli/home/notes', 'x')        # not a dotfile: stays
+            self.write_file('home/lab/.etabli/home/.viminfo', 'x')     # a single file: stays, replaceable by renaming
             h, lh, b, specs, pwd = run.label_home(c, lab)
+            self.assertFalse(os.path.lexists(os.path.join(lab_home, '.viminfo')))
+            self.assertEqual(read_text(os.path.join(backing, '.viminfo')), 'x')
+            self.assertFalse(any(sp.endswith(':%s/.viminfo' % home) for sp in specs))
             self.assertEqual(read_text(os.path.join(lab_home, '.cache', 'x')), 'x')
             self.assertIn('%s/.cache:%s/.cache' % (lab_home, home), specs)
             self.assertTrue(os.path.isdir(os.path.join(backing, '.cache')))            # now a mount point

@@ -82,8 +82,11 @@ So the host's dotfiles do not disturb the image (a `~/.local` or a `~/.bashrc` w
 writes in your home (`pip install --user`, caches, history) ends up in `~/<label>`. A path under `~/<label>` is the same on the host
 and in the container: work there, or outside your home (`/scratch`).
 
-* A dotfile that a program creates in the container's home (a first `~/.cache`) is kept in `~/<label>/.etabli/home`, and moved
-  into `~/<label>` at the next start, to be shown from there.
+* A dotfile that a program creates in the container's home is kept in `~/<label>/.etabli/home`. A directory (a first `~/.cache`)
+  is moved into `~/<label>` at the next start, to be shown from there. A single file (`~/.viminfo`, `~/.bash_history`,
+  `~/.lesshst`) stays in `~/<label>/.etabli/home`: these are saved by renaming a new copy, which works there and would not on a
+  file mounted on its own (below). Releases before this one moved them into `~/<label>` as well: if vim says "E886: Can't
+  rename viminfo file", move them back, on the host: `mv ~/<label>/.viminfo ~/<label>/.etabli/home/`.
 * A dotfile that is a single file (`~/.bashrc`, `~/.gitconfig`) is mounted on its own. Changing it in place works (appending,
   `>`, vim); replacing or deleting it fails with "Device or resource busy": `sed -i ~/.bashrc`, `git config --global` (on
   `~/.gitconfig`), editors that save by renaming a new copy. Inside a dotfile that is a directory (`~/.config`, `~/.cache`,
