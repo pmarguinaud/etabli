@@ -259,6 +259,15 @@ class TestBinds(TmpDir):
             self.assertFalse(os.path.lexists(os.path.join(lab_home, '.viminfo')))
             self.assertEqual(read_text(os.path.join(backing, '.viminfo')), 'x')
             self.assertFalse(any(sp.endswith(':%s/.viminfo' % home) for sp in specs))
+            # moved into ~/<label> by an older release, then moved back over its mount point: the user's, kept
+            os.rename(os.path.join(backing, '.viminfo'), os.path.join(lab_home, '.viminfo'))
+            h, lh, b, specs, pwd = run.label_home(c, lab)
+            self.assertEqual(read_text(os.path.join(backing, '.viminfo')), '')          # its mount point
+            os.rename(os.path.join(lab_home, '.viminfo'), os.path.join(backing, '.viminfo'))
+            h, lh, b, specs, pwd = run.label_home(c, lab)
+            self.write_file('home/lab/.etabli/home/.viminfo', '')                       # emptied
+            h, lh, b, specs, pwd = run.label_home(c, lab)
+            self.assertTrue(os.path.isfile(os.path.join(backing, '.viminfo')))
             self.assertEqual(read_text(os.path.join(lab_home, '.cache', 'x')), 'x')
             self.assertIn('%s/.cache:%s/.cache' % (lab_home, home), specs)
             self.assertTrue(os.path.isdir(os.path.join(backing, '.cache')))            # now a mount point

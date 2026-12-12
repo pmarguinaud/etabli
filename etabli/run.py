@@ -216,15 +216,14 @@ def home_specs(cfg, lab, lab_home, specs, homes):
             point = os.path.join(best[0], os.path.relpath(dest, best[1]))
             used.add(point)
             _mount_point(point, src, made)
-        # mount points no longer used, still empty: removed
+        # mount points no longer used: removed if still empty, otherwise the user's now (a file put in their place)
         for p in sorted(made - used, reverse=True):
             if os.path.lexists(p) and _empty(p):
                 if os.path.isdir(p):
                     os.rmdir(p)
                 else:
                     os.unlink(p)
-            if not os.path.lexists(p):
-                made.discard(p)
+            made.discard(p)
         with open(record + '.tmp', 'w') as f:
             f.write(''.join(p + '\n' for p in sorted(made)))
         os.rename(record + '.tmp', record)
