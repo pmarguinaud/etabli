@@ -10,8 +10,8 @@ Its modulefile is modulefiles/<module dir>/<name>/<version>, where the module di
 core libraries, and <compiler>-<version> for the libraries built with a compiler.
 
 A compiler variant is another module of an installed compiler, with other settings (nvhpc/26.11-cuda13: the CUDA 13
-of the SDK installed as nvhpc/26.11), and libraries of its own (libs/nvhpc-26.11-cuda13/...). It installs nothing
-itself: its id is the compiler's. A compiler alias is another name of the compiler's own module (nvhpc/26.11-cuda12 is
+of the SDK installed as nvhpc/26.11). It installs nothing: its id is the compiler's, and its libraries are the
+compiler's (libs/nvhpc-26.11/...; built with neither MPI nor CUDA, they do not depend on the settings of a variant). A compiler alias is another name of the compiler's own module (nvhpc/26.11-cuda12 is
 nvhpc/26.11): the same environment and libraries.
 """
 
@@ -19,7 +19,7 @@ import configparser
 import os
 import re
 
-from .util import CODE_DIR, die
+from .util import CODE_DIR, Die, die
 
 CATALOGUE = os.path.join(CODE_DIR, 'etc', 'catalogue.ini')
 RECIPES = os.path.join(CODE_DIR, 'recipes')
@@ -29,7 +29,8 @@ KNOWN_KEYS = ('kind', 'scope', 'url', 'file', 'index', 'pattern', 'sha256', 'rec
               'variants', 'aliases')
 # variant.<name> = key=value ...: the settings of a compiler variant
 VARIANT_KEY = 'variant.'
-VARIANT_RE = re.compile(r'^[A-Za-z][A-Za-z0-9_]*$')
+# a variant or alias name: words of letters, digits, _ and ., joined by - (cuda12-hpcx2.20)
+VARIANT_RE = re.compile(r'^[A-Za-z][A-Za-z0-9_.]*(-[A-Za-z0-9_.]+)*$')
 
 # versions are used in paths and module names
 VERSION_RE = re.compile(r'^[0-9][0-9A-Za-z.+_-]*$')
@@ -91,13 +92,19 @@ class Component(object):
             self.id = 'libs/core/%s/%s' % (self.name, self.version)
             self.module_dir = 'core'
         else:
-            self.id = 'libs/%s/%s/%s' % (compiler.tag, self.name, self.version)
-            self.module_dir = compiler.tag
+            # the libraries of a variant are those of its compiler
+            self.id = 'libs/%s/%s/%s' % (compiler.libs_tag, self.name, self.version)
+            self.module_dir = compiler.libs_tag
 
     @property
     def tag(self):
         """<name>-<version>: the directory of a compiler's libraries and modulefiles."""
         return '%s-%s' % (self.name, self.version)
+
+    @property
+    def libs_tag(self):
+        """<name>-<installed version>: the directory of a compiler's libraries, shared by its variants."""
+        return '%s-%s' % (self.name, self.install_version)
 
     @property
     def module(self):
@@ -150,10 +157,10 @@ class Entry(object):
             die('catalogue: [%s] only a compiler has variants and aliases' % section)
         for a in self.aliases:
             if (not VARIANT_RE.match(a)) or (a in self.variants):
-                die('catalogue: [%s] alias %r: a name of letters, digits and _, not a variant' % (section, a))
+                die('catalogue: [%s] alias %r: letters, digits, _ and . joined by -, not a variant' % (section, a))
         for v in self.variants:
             if not VARIANT_RE.match(v):
-                die('catalogue: [%s] variant %r: a name of letters, digits and _' % (section, v))
+                die('catalogue: [%s] variant %r: letters, digits, _ and . joined by -' % (section, v))
             self.variant_values(v)
         try:
             self.disk = float(self.values.get('disk', '0') or 0)
@@ -240,17 +247,27 @@ class Catalogue(object):
 
     def _variant(self, name, version):
         """<version>-<variant>, if <version> is a compiler with this variant: its Entry, else None."""
-        base, sep, variant = version.rpartition('-')
-        if not (sep and base and VARIANT_RE.match(variant)):
-            return None
-        known = ((name, base) in self.sections) or (name in self.templates())
-        if not known:
-            return None
-        b = self.entry(name, base)
-        if variant in b.aliases:
-            return b
-        if variant not in b.variants:
+        # a variant name may have - in it: each - in turn, from the left, ends the version of the compiler
+        refused = None
+        for i in [i for i, c in enumerate(version) if c == '-']:
+            base, variant = version[:i], version[i + 1:]
+            if not (base and VARIANT_RE.match(variant)):
+                continue
+            if not (((name, base) in self.sections) or (name in self.templates())):
+                continue
+            try:
+                b = self.entry(name, base)
+            except Die:
+                continue
+            if variant in b.aliases:
+                return b
+            if variant in b.variants:
+                break
             if b.variants or b.aliases:
+                refused = refused or (base, variant, b)
+        else:
+            if refused:
+                base, variant, b = refused
                 die('%s %s has no variant %s (variants: %s)' % (name, base, variant, ' '.join(b.variants + b.aliases)))
             return None
         values = dict(b.values)

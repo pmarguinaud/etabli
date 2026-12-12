@@ -610,14 +610,14 @@ def write_variant(cat, lab, comp):
 
 
 def compiler_add(cfg, name, version, label=None, libs=True, on_failure=None, verbose=False, resume=False):
-    """Install a compiler and its libraries, then the modulefiles and the libraries of its variants."""
+    """Install a compiler and its libraries, then the modulefiles of its variants (which share its libraries)."""
     cat = Catalogue(cfg)
     comp = cat.compiler(name, version)
     lab, rev, img = select(cfg, label)
     mode = _failure_mode(cfg, on_failure)
     with lab.lock():
         if comp.entry.base:
-            # a variant only: its modulefile and libraries
+            # a variant only: its modulefile (and the compiler's libraries, if they are missing)
             if state(lab, comp) != 'installed':
                 install_components(cfg, cat, lab, rev, img, [comp], mode, verbose, resume)
             write_variant(cat, lab, comp)
@@ -627,7 +627,6 @@ def compiler_add(cfg, name, version, label=None, libs=True, on_failure=None, ver
                            resume)
         for v in usable_variants(cat, lab, comp, warn_missing=True):
             write_variant(cat, lab, v)
-            install_components(cfg, cat, lab, rev, img, cat.libs_of(v) if libs else [], mode, verbose, resume)
 
 
 def libs_install(cfg, specs, only=None, label=None, on_failure=None, verbose=False, resume=False):

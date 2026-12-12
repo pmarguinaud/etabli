@@ -668,7 +668,7 @@ class TestModules(TmpDir):
         os.makedirs(os.path.join(lab.dir, nc.id, 'bin'))
         modules.write(cat, lab, nc)
         text = read_text(modules.path(lab, nc))
-        self.assertIn('prereq nvhpc/26.9\nprereq hdf5/1.14.6\n', text)
+        self.assertIn('prereq nvhpc\nprereq hdf5/1.14.6\n', text)
         self.assertIn('setenv NETCDF_C_ROOT $prefix', text)
         self.assertIn('prepend-path PKG_CONFIG_PATH $prefix/lib/pkgconfig', text)
         self.assertNotIn('lib64', text)
@@ -687,20 +687,26 @@ class TestModules(TmpDir):
         cat = catalogue.Catalogue()
         lab = image.Label(cfg, 'ubuntu-26.04-20260610')
         nv = cat.compiler('nvhpc', '26.11')
-        self.assertEqual(nv.entry.variants, ['cuda13'])
-        v = cat.variants(nv)[0]
+        self.assertEqual(nv.entry.variants, ['cuda13', 'cuda12-hpcx2.20'])
+        v, h = cat.variants(nv)
+        self.assertEqual((h.module, h.libs_tag, h.entry.extra()['ETABLI_CUDA']),
+                         ('nvhpc/26.11-cuda12-hpcx2.20', 'nvhpc-26.11', '12.9'))
+        self.assertEqual(h.entry.extra()['ETABLI_SDK_MODULE'], 'nvhpc-hpcx-2.20-cuda12')
+        self.assertEqual(cat.compiler('nvhpc', '26.11-cuda12-hpcx2.50').module, 'nvhpc/26.11')    # an alias
         self.assertEqual((v.id, v.module, v.tag, v.install_version),
                          ('compilers/nvhpc/26.11', 'nvhpc/26.11-cuda13', 'nvhpc-26.11-cuda13', '26.11'))
         self.assertEqual(v.entry.extra()['ETABLI_CUDA'], '13.4')
         self.assertNotIn('ETABLI_VARIANT.CUDA13', nv.entry.extra())
         self.assertEqual(v.entry.variants, [])
         self.assertEqual(v.entry.url, nv.entry.url)
-        self.assertEqual([c.id for c in cat.libs_of(v)][0], 'libs/nvhpc-26.11-cuda13/hdf5/1.14.6')
-        self.assertEqual(install._component_from_id(cat, 'libs/nvhpc-26.11-cuda13/netcdf-c/4.9.3').compiler.module,
-                         'nvhpc/26.11-cuda13')
+        # the libraries of a variant are the compiler's
+        self.assertEqual([c.id for c in cat.libs_of(v)], [c.id for c in cat.libs_of(nv)])
+        self.assertEqual(cat.libs_of(v)[0].id, 'libs/nvhpc-26.11/hdf5/1.14.6')
         self.assertEqual(cat.compiler('nvhpc', '27.1-cuda13').id, 'compilers/nvhpc/27.1')   # template versions too
         with self.assertRaises(Die):
             cat.compiler('nvhpc', '26.11-cuda11')     # not a variant
+        with self.assertRaises(Die):
+            cat.compiler('nvhpc', '26.11-cuda12-hpcx2.30')
         # its modulefile: the SDK of the compiler, the CUDA of the variant
         modules.write(cat, lab, v)
         text = read_text(modules.path(lab, v))
@@ -709,7 +715,7 @@ class TestModules(TmpDir):
         self.assertIn('# compilers/nvhpc/26.11, variant nvhpc/26.11-cuda13,', text)
         self.assertIn('Linux_x86_64/26.11', text)
         self.assertRegex(text, r'setenv +NVHPC_DEFAULT_CUDA 13.4')
-        self.assertIn('module use %s/modulefiles/nvhpc-26.11-cuda13' % lab.dir, text)
+        self.assertIn('module use %s/modulefiles/nvhpc-26.11\n' % lab.dir, text)
         self.assertIn('setenv ETABLI_COMPILER nvhpc/26.11-cuda13', text)
         # usable only if the install has its CUDA
         sdk = os.path.join(lab.dir, nv.id)
@@ -721,6 +727,9 @@ class TestModules(TmpDir):
         self.assertTrue(any(p.endswith('cuda/13.4') for p in modules.missing_paths(cat, lab, v)))
         os.makedirs(os.path.join(sdk, 'Linux_x86_64/26.11/cuda/13.4/bin'))
         self.assertEqual([x.module for x in install.usable_variants(cat, lab, nv)], ['nvhpc/26.11-cuda13'])
+        self.write_file('root/%s/%s/modulefiles/nvhpc-hpcx-2.20-cuda12/26.11' % (lab.name, nv.id), '#%Module\n')
+        self.assertEqual([x.module for x in install.usable_variants(cat, lab, nv)],
+                         ['nvhpc/26.11-cuda13', 'nvhpc/26.11-cuda12-hpcx2.20'])
         self.assertEqual(modules.missing_paths(cat, lab, nv), [])
         # nvhpc/26.11-cuda12: an alias of nvhpc/26.11, in a .modulerc
         self.assertEqual(cat.compiler('nvhpc', '26.11-cuda12').module, 'nvhpc/26.11')
@@ -728,8 +737,10 @@ class TestModules(TmpDir):
         rc = os.path.join(lab.dir, 'modulefiles', 'core', 'nvhpc', '.modulerc')
         self.assertFalse(os.path.exists(rc))            # nvhpc/26.11 not written yet
         modules.write(cat, lab, nv)
-        self.assertEqual(read_text(rc).split('\n')[2], 'module-alias nvhpc/26.11-cuda12 nvhpc/26.11')
-        self.assertEqual(read_text(rc).count('module-alias'), 1)          # none for the variant
+        self.assertEqual(read_text(rc).split('\n')[2:5], ['module-alias nvhpc/26.11-cuda12 nvhpc/26.11',
+                                                           'module-alias nvhpc/26.11-cuda12-hpcx2.50 nvhpc/26.11',
+                                                           'module-version nvhpc/26.11 default'])   # not a variant
+        self.assertEqual(read_text(rc).count('module-alias'), 2)          # none for the variant
         modules.remove(lab, nv, cat)
         self.assertFalse(os.path.exists(rc))
         # a site without variants
@@ -886,7 +897,7 @@ class TestNative(TmpDir):
             modules.native_text('source %s\n' % self.write_file('other', '#%Module\n'), 'lmod', lmod_init)
         nc = cat.libs_of(nv)[1]
         modules.write(cat, lab, nc)
-        self.assertIn('depends-on nvhpc/26.11\ndepends-on hdf5/1.14.6\n', read_text(modules.path(lab, nc)))
+        self.assertIn('depends-on nvhpc\ndepends-on hdf5/1.14.6\n', read_text(modules.path(lab, nc)))
 
     def test_bash_env(self):
         """bash_env.sh: on the host, the host's module command is kept; etabli's own replaces it."""

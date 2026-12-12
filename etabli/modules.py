@@ -18,7 +18,7 @@ import subprocess
 import tempfile
 
 from . import __version__
-from .util import CODE_DIR, die, info, write_text
+from .util import CODE_DIR, Die, die, info, warn, write_text
 
 TEMPLATES = os.path.join(CODE_DIR, 'etabli', 'data', 'modules')
 
@@ -37,11 +37,13 @@ def remove(lab, comp, cat=None):
 
 def write_aliases(cat, lab, name):
     """modulefiles/core/<name>/.modulerc: the aliases of the versions of compiler name whose modulefile is there
-    (module-alias nvhpc/26.11-cuda12 nvhpc/26.11), read by Environment Modules and Lmod."""
+    (module-alias nvhpc/26.11-cuda12 nvhpc/26.11), and the newest of these versions as the default when there are
+    variants (else `module load nvhpc` could take nvhpc/26.11-cuda13), read by Environment Modules and Lmod."""
     from .util import Die
     d = os.path.join(lab.dir, 'modulefiles', 'core', name)
     rc = os.path.join(d, '.modulerc')
     lines = []
+    bases, variants = [], False
     for v in sorted(os.listdir(d)) if os.path.isdir(d) else []:
         if v.startswith('.'):
             continue
@@ -50,8 +52,13 @@ def write_aliases(cat, lab, name):
         except Die:
             continue
         if e.base or (e.version != v):
+            variants = True
             continue
+        bases.append(v)
         lines += ['module-alias %s/%s-%s %s/%s' % (name, v, a, name, v) for a in e.aliases]
+    if bases and variants:
+        newest = sorted(bases, key=lambda v: [int(x) if x.isdigit() else x for x in re.split(r'[.-]', v)])[-1]
+        lines.append('module-version %s/%s default' % (name, newest))
     if lines:
         write_text(rc, '#%%Module1.0\n# aliases of %s, written by etabli %s\n%s\n' % (name, __version__, '\n'.join(lines)),
                    0o644)
@@ -83,7 +90,7 @@ def compiler_text(cat, lab, comp, prefix):
         'PREFIX': prefix,
         'NAME': comp.name,
         'VERSION': comp.install_version,
-        'LIBMODULES': os.path.join(lab.dir, 'modulefiles', comp.tag),
+        'LIBMODULES': os.path.join(lab.dir, 'modulefiles', comp.libs_tag),
     }
     for k, v in comp.entry.values.items():
         subst.setdefault(k.upper(), v)
@@ -130,7 +137,8 @@ def lib_text(lab, comp, prefix):
     s = _header(comp)
     s += 'conflict %s\n' % comp.name
     if comp.compiler:
-        s += 'prereq %s\n' % comp.compiler.module
+        # any module of the compiler: its own, or a variant (they only see these libraries when one of them is loaded)
+        s += 'prereq %s\n' % comp.compiler.name
     for r in comp.requires:
         s += 'prereq %s\n' % r.module
     s += '\nset prefix %s\n' % prefix
@@ -171,7 +179,11 @@ def refresh(cfg, cat, label=None):
         for cid in install._installed_tree(lab):
             if not os.path.isfile(os.path.join(lab.dir, cid, install.MARKER)):
                 continue
-            comp = install._component_from_id(cat, cid)
+            try:
+                comp = install._component_from_id(cat, cid)
+            except Die as e:
+                warn('%s: %s' % (lab.name, e))
+                continue
             write(cat, lab, comp)
             n += 1
             if comp.kind == 'compiler':
