@@ -51,10 +51,17 @@ def write_aliases(cat, lab, name):
         try:
             e = cat.entry(name, v)
         except Die:
-            continue
+            # a variant of a version whose install has not been looked at yet
+            base = v.split('-')[0]
+            try:
+                discover_variants(lab, cat.entry(name, base))
+                e = cat.entry(name, v)
+            except Die:
+                continue
         if e.base or (e.version != v):
             variants = True
             continue
+        discover_variants(lab, e)
         bases.append(v)
         for a in e.aliases:
             target = v + (('-' + e.alias_targets[a]) if e.alias_targets[a] else '')
@@ -109,6 +116,69 @@ def compiler_text(cat, lab, comp, prefix):
     s += body.rstrip() + '\n\n'
     s += '# libraries built with this compiler\nmodule use %s\n' % subst['LIBMODULES']
     return s
+
+
+# --- variants found in an installed compiler -----------------------------------------
+
+def _version_key(v):
+    return [int(x) if x.isdigit() else x for x in re.split(r'[.-]', v)]
+
+
+def _nvhpc_found(prefix, entry):
+    """The (CUDA, HPC-X) pairs of the SDK's modulefiles nvhpc-hpcx[-<hpcx>]-cuda<major>, as variants and aliases:
+    the pair of the compiler's own module (catalogue: cuda, sdk_module) is nvhpc/<version>, with aliases -cuda<cuda>
+    and -cuda<cuda>-hpcx<hpcx>; for each other CUDA, the newest HPC-X is -cuda<cuda> (alias -cuda<cuda>-hpcx<hpcx>),
+    the others -cuda<cuda>-hpcx<hpcx>. (The -openmpi4/-openmpi5 modulefiles only choose an Open MPI of the newest
+    HPC-X: left out.)"""
+    version = entry.base or entry.version
+    mf = os.path.join(prefix, 'modulefiles')
+    sdk = os.path.join(prefix, 'Linux_x86_64', version)
+    pairs = []
+    for d in sorted(os.listdir(mf)) if os.path.isdir(mf) else []:
+        f = os.path.join(mf, d, version)
+        if (not re.match(r'^nvhpc-hpcx(-[0-9][0-9.]*)?-cuda[0-9]+$', d)) or not os.path.isfile(f):
+            continue
+        with open(f) as fh:
+            text = fh.read()
+        cuda = re.search(r'^set cudaver ([0-9][0-9.]*)\s*$', text, re.M)
+        hpcx = re.search(r'^set hpcxmoddir \$nvcommdir/hpcx/(\S+)/modulefiles\s*$', text, re.M)
+        if not (cuda and hpcx):
+            continue
+        cuda = cuda.group(1)
+        h = os.path.basename(os.path.realpath(os.path.join(sdk, 'comm_libs', cuda, 'hpcx', hpcx.group(1))))
+        m = re.match(r'^hpcx-([0-9][0-9.]*)$', h)
+        if m:
+            pairs.append((cuda, m.group(1), d))
+    own = (entry.values.get('cuda'), entry.values.get('sdk_module'))
+    newest = {}
+    for cuda, h, d in pairs:
+        if (cuda not in newest) or (_version_key(h) > _version_key(newest[cuda])):
+            newest[cuda] = h
+    variants, aliases = [], []
+    for cuda, h, d in sorted(pairs, key=lambda p: ((p[0], p[2]) != own, _version_key(p[0]), _version_key(p[1]))):
+        name, full = 'cuda%s' % cuda, 'cuda%s-hpcx%s' % (cuda, h)
+        if (cuda, d) == own:
+            aliases += ([(name, '')] if h == newest[cuda] else []) + [(full, '')]
+        elif h == newest[cuda]:
+            variants.append((name, {'cuda': cuda, 'sdk_module': d}))
+            aliases.append((full, name))
+        else:
+            variants.append((full, {'cuda': cuda, 'sdk_module': d}))
+    return variants, aliases
+
+
+FOUND = {'nvhpc': _nvhpc_found}
+
+
+def discover_variants(lab, entry):
+    """For a compiler with variants = auto: add the variants and aliases its install has (once)."""
+    if entry.discovered or (not entry.auto_variants) or (entry.name not in FOUND) or entry.base:
+        return
+    prefix = os.path.join(lab.dir, 'compilers', entry.name, entry.version)
+    if not os.path.isdir(prefix):
+        return
+    entry.discovered = True
+    entry.add_found(*FOUND[entry.name](prefix, entry))
 
 
 def _tcl_paths(text):

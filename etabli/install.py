@@ -591,6 +591,7 @@ def install_components(cfg, cat, lab, rev, img, comps, on_failure, verbose=False
 
 def usable_variants(cat, lab, comp, warn_missing=False):
     """The variants of compiler comp that its install has (a variant may need a CUDA that this version lacks)."""
+    modules.discover_variants(lab, comp.entry)
     out = []
     for v in cat.variants(comp):
         missing = modules.missing_paths(cat, lab, v)
@@ -612,8 +613,9 @@ def write_variant(cat, lab, comp):
 def compiler_add(cfg, name, version, label=None, libs=True, on_failure=None, verbose=False, resume=False):
     """Install a compiler and its libraries, then the modulefiles of its variants (which share its libraries)."""
     cat = Catalogue(cfg)
-    comp = cat.compiler(name, version)
     lab, rev, img = select(cfg, label)
+    discover_installed(cat, lab)
+    comp = cat.compiler(name, version)
     mode = _failure_mode(cfg, on_failure)
     with lab.lock():
         if comp.entry.base:
@@ -629,9 +631,21 @@ def compiler_add(cfg, name, version, label=None, libs=True, on_failure=None, ver
             write_variant(cat, lab, v)
 
 
+def discover_installed(cat, lab):
+    """Find the variants of the compilers installed in lab (variants = auto), so that their names resolve."""
+    for cid in _installed_tree(lab):
+        parts = cid.split('/')
+        if (parts[0] == 'compilers') and os.path.isfile(os.path.join(lab.dir, cid, MARKER)):
+            try:
+                modules.discover_variants(lab, cat.entry(parts[1], parts[2]))
+            except Die:
+                continue
+
+
 def libs_install(cfg, specs, only=None, label=None, on_failure=None, verbose=False, resume=False):
     cat = Catalogue(cfg)
     lab, rev, img = select(cfg, label)
+    discover_installed(cat, lab)
     comps = []
     for spec in specs:
         e = cat.parse_spec(spec)

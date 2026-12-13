@@ -26,7 +26,7 @@ RECIPES = os.path.join(CODE_DIR, 'recipes')
 
 # keys with a meaning for etabli itself; the others are passed to the recipe as ETABLI_<KEY>
 KNOWN_KEYS = ('kind', 'scope', 'url', 'file', 'index', 'pattern', 'sha256', 'recipe', 'libs', 'requires', 'disk',
-              'variants', 'aliases')
+              'variants', 'aliases', 'variants_exclude')
 # variant.<name> = key=value ...: the settings of a compiler variant
 VARIANT_KEY = 'variant.'
 # a variant or alias name: words of letters, digits, _ and ., joined by - (cuda12.9-hpcx2.20)
@@ -152,6 +152,13 @@ class Entry(object):
         self.libs = self.values.get('libs', '').split()
         self.requires = self.values.get('requires', '').split()
         self.variants = self.values.get('variants', '').split()
+        # variants = auto: found in the installed compiler (modules.discover_variants), less those matching
+        # variants_exclude (patterns with * and ?)
+        self.auto_variants = 'auto' in self.variants
+        self.variants = [v for v in self.variants if v != 'auto']
+        self.variants_exclude = self.values.get('variants_exclude', '').split()
+        self.found = {}                   # variant -> settings, for variants found in the install
+        self.discovered = False
         # aliases: <alias> names the compiler's own module, <alias>=<variant> a variant (ignored without the variant)
         self.alias_targets = {}
         for item in self.values.get('aliases', '').split():
@@ -174,8 +181,24 @@ class Entry(object):
         except ValueError:
             die('catalogue: [%s] disk must be a number of GB' % section)
 
+    def add_found(self, variants, aliases):
+        """Variants ((name, settings)) and aliases ((alias, variant or '')) found in the installed compiler."""
+        import fnmatch
+        for n, values in variants:
+            if (n in self.variants) or any(fnmatch.fnmatchcase(n, p) for p in self.variants_exclude):
+                continue
+            self.variants.append(n)
+            self.found[n] = dict(values)
+        for a, t in aliases:
+            if (a in self.alias_targets) or (a in self.variants) or (t and (t not in self.variants)):
+                continue
+            self.alias_targets[a] = t
+            self.aliases.append(a)
+
     def variant_values(self, variant):
-        """The settings of a variant: variant.<variant> = key=value ..."""
+        """The settings of a variant: variant.<variant> = key=value ..., or those found in the install."""
+        if variant in self.found:
+            return dict(self.found[variant])
         section = '%s %s' % (self.name, self.version)
         text = self.values.get(VARIANT_KEY + variant)
         if text is None:
@@ -271,11 +294,14 @@ class Catalogue(object):
                 return self.entry(name, '%s-%s' % (base, t)) if t else b
             if variant in b.variants:
                 break
-            if b.variants or b.aliases:
+            if b.variants or b.aliases or b.auto_variants:
                 refused = refused or (base, variant, b)
         else:
             if refused:
                 base, variant, b = refused
+                if b.auto_variants and not b.discovered:
+                    die('%s %s-%s: the variants of %s %s are found in its install, which is not there'
+                        % (name, base, variant, name, base))
                 die('%s %s has no variant %s (variants: %s)' % (name, base, variant, ' '.join(b.variants + b.aliases)))
             return None
         values = dict(b.values)

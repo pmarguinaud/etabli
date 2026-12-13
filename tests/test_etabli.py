@@ -683,7 +683,11 @@ class TestModules(TmpDir):
         self.assertIn('prepend-path PATH', modules.host_text(cfg))
 
     def test_variants(self):
+        """Variants and aliases given in the catalogue."""
         cfg = self.cfg('[paths]\nroot = %s/root\n' % self.tmp)
+        os.environ['ETABLI_CATALOGUE'] = self.write_file('static.ini', '[nvhpc]\nvariants = cuda13.4 cuda12.9-hpcx2.20\nvariant.cuda13.4 = cuda=13.4 sdk_module=nvhpc-hpcx-cuda13\n'
+                        'variant.cuda12.9-hpcx2.20 = sdk_module=nvhpc-hpcx-2.20-cuda12\n'
+                        'aliases = cuda12.9 cuda12.9-hpcx2.50 cuda13.4-hpcx2.50=cuda13.4\n')
         cat = catalogue.Catalogue()
         lab = image.Label(cfg, 'ubuntu-26.04-20260610')
         nv = cat.compiler('nvhpc', '26.11')
@@ -758,17 +762,97 @@ class TestModules(TmpDir):
         self.assertFalse(os.path.exists(rc))
         # a site without variants
         os.environ['ETABLI_CATALOGUE'] = os.path.join(self.tmp, 'novar.ini')
-        self.write_file('novar.ini', '[nvhpc]\nvariants =\n')
+        self.write_file('novar.ini', '[nvhpc]\nvariants =\naliases = cuda12.9 cuda12.9-hpcx2.50 cuda13.4-hpcx2.50=cuda13.4\n')
         self.assertEqual(catalogue.Catalogue().entry('nvhpc', '26.11').aliases, ['cuda12.9', 'cuda12.9-hpcx2.50'])
         with self.assertRaises(Die):
             catalogue.Catalogue().compiler('nvhpc', '26.11-cuda13.4-hpcx2.50')     # no such variant here
         self.assertEqual(catalogue.Catalogue().variants(catalogue.Catalogue().compiler('nvhpc', '26.11')), [])
-        self.write_file('novar.ini', '[nvhpc]\naliases = cuda13.4\n')
+        self.write_file('novar.ini', '[nvhpc]\nvariants = cuda13.4\nvariant.cuda13.4 = cuda=13.4\naliases = cuda13.4\n')
         with self.assertRaises(Die):
             catalogue.Catalogue()                       # an alias that is a variant
         self.write_file('novar.ini', '[nvhpc]\nvariants = cuda14\n')
         with self.assertRaises(Die):
             catalogue.Catalogue()                       # no variant.cuda14
+
+    def fake_nvhpc(self, lab, version, mods):
+        """An installed NVHPC with the SDK modulefiles mods: {name: (cudaver, hpcx dir)}, and its HPC-X directories
+        (latest: a link to the newest)."""
+        sdk = os.path.join(lab.dir, 'compilers', 'nvhpc', version)
+        for name, (cuda, hpcx) in mods.items():
+            self.write_file(os.path.relpath(os.path.join(sdk, 'modulefiles', name, version), self.tmp),
+                            '#%%Module\nset version %s\nset cudaver %s\nset hpcxmoddir $nvcommdir/hpcx/%s/modulefiles\n'
+                            % (version, cuda, hpcx))
+            os.makedirs(os.path.join(sdk, 'Linux_x86_64', version, 'cuda', cuda, 'bin'), exist_ok=True)
+        hpcx = {}
+        for cuda, h in mods.values():
+            if h != 'latest':
+                hpcx.setdefault(cuda, set()).add(h)
+        for cuda, hs in hpcx.items():
+            d = os.path.join(sdk, 'Linux_x86_64', version, 'comm_libs', cuda, 'hpcx')
+            for h in hs:
+                os.makedirs(os.path.join(d, h), exist_ok=True)
+            if not os.path.lexists(os.path.join(d, 'latest')):
+                os.symlink(sorted(hs)[-1], os.path.join(d, 'latest'))
+        self.write_file(os.path.relpath(os.path.join(sdk, install.MARKER), self.tmp), '{}\n')
+        return sdk
+
+    def test_variants_found(self):
+        """variants = auto: one module per CUDA and HPC-X of the SDK's modulefiles."""
+        cfg = self.cfg('[paths]\nroot = %s/root\n' % self.tmp)
+        lab = image.Label(cfg, 'ubuntu-26.04-20260610')
+        self.fake_nvhpc(lab, '26.11', {
+            'nvhpc-hpcx-cuda12': ('12.9', 'latest'), 'nvhpc-hpcx-2.20-cuda12': ('12.9', 'hpcx-2.20'),
+            'nvhpc-hpcx-cuda12-openmpi4': ('12.9', 'latest'), 'nvhpc-hpcx-cuda13': ('13.4', 'latest'),
+            'nvhpc-hpcx': ('trampoline', 'latest')})
+        os.makedirs(os.path.join(lab.dir, 'compilers/nvhpc/26.11/Linux_x86_64/26.11/comm_libs/12.9/hpcx/hpcx-2.50'))
+        os.symlink('hpcx-2.50', os.path.join(lab.dir, 'compilers/nvhpc/26.11/Linux_x86_64/26.11/comm_libs/12.9/hpcx/x'))
+        os.unlink(os.path.join(lab.dir, 'compilers/nvhpc/26.11/Linux_x86_64/26.11/comm_libs/12.9/hpcx/latest'))
+        os.symlink('hpcx-2.50', os.path.join(lab.dir, 'compilers/nvhpc/26.11/Linux_x86_64/26.11/comm_libs/12.9/hpcx/latest'))
+        os.makedirs(os.path.join(lab.dir, 'compilers/nvhpc/26.11/Linux_x86_64/26.11/comm_libs/13.4/hpcx/hpcx-2.50'))
+        os.symlink('hpcx-2.50', os.path.join(lab.dir, 'compilers/nvhpc/26.11/Linux_x86_64/26.11/comm_libs/13.4/hpcx/latest'))
+        cat = catalogue.Catalogue()
+        nv = cat.compiler('nvhpc', '26.11')
+        self.assertTrue(nv.entry.auto_variants)
+        with self.assertRaises(Die):
+            cat.compiler('nvhpc', '26.11-cuda13.4')     # not looked at yet
+        install.discover_installed(cat, lab)
+        self.assertEqual(nv.entry.variants, ['cuda12.9-hpcx2.20', 'cuda13.4'])
+        self.assertEqual([(a, nv.entry.alias_targets[a]) for a in nv.entry.aliases],
+                         [('cuda12.9', ''), ('cuda12.9-hpcx2.50', ''), ('cuda13.4-hpcx2.50', 'cuda13.4')])
+        v = cat.compiler('nvhpc', '26.11-cuda13.4')
+        self.assertEqual((v.entry.extra()['ETABLI_CUDA'], v.entry.extra()['ETABLI_SDK_MODULE']), ('13.4', 'nvhpc-hpcx-cuda13'))
+        self.assertEqual(cat.compiler('nvhpc', '26.11-cuda12.9-hpcx2.20').entry.extra()['ETABLI_SDK_MODULE'],
+                         'nvhpc-hpcx-2.20-cuda12')
+        self.assertEqual(cat.compiler('nvhpc', '26.11-cuda13.4-hpcx2.50').module, 'nvhpc/26.11-cuda13.4')
+        # the modulefiles, and the .modulerc, of a fresh catalogue (modules refresh)
+        cat = catalogue.Catalogue()
+        nv = cat.compiler('nvhpc', '26.11')
+        self.assertEqual([x.module for x in install.usable_variants(cat, lab, nv)],
+                         ['nvhpc/26.11-cuda12.9-hpcx2.20', 'nvhpc/26.11-cuda13.4'])
+        modules.write(cat, lab, nv)
+        for x in install.usable_variants(cat, lab, nv):
+            modules.write(cat, lab, x)
+        cat = catalogue.Catalogue()
+        modules.write_aliases(cat, lab, 'nvhpc')
+        rc = os.path.join(lab.dir, 'modulefiles', 'core', 'nvhpc', '.modulerc')
+        self.assertEqual(read_text(rc).split('\n')[2:], ['module-alias nvhpc/26.11-cuda12.9 nvhpc/26.11',
+                                                         'module-alias nvhpc/26.11-cuda12.9-hpcx2.50 nvhpc/26.11',
+                                                         'module-alias nvhpc/26.11-cuda13.4-hpcx2.50 nvhpc/26.11-cuda13.4',
+                                                         'module-version nvhpc/26.11 default', ''])
+        # a site without CUDA 13 (V100)
+        os.environ['ETABLI_CATALOGUE'] = self.write_file('v100.ini', '[nvhpc]\nvariants_exclude = cuda13*\n')
+        cat = catalogue.Catalogue()
+        nv = cat.compiler('nvhpc', '26.11')
+        self.assertEqual([x.module for x in install.usable_variants(cat, lab, nv)], ['nvhpc/26.11-cuda12.9-hpcx2.20'])
+        self.assertEqual(nv.entry.aliases, ['cuda12.9', 'cuda12.9-hpcx2.50'])
+        # another version, other CUDA and HPC-X: other names, from its own install
+        self.fake_nvhpc(lab, '27.1', {'nvhpc-hpcx-cuda12': ('12.9', 'hpcx-2.52'), 'nvhpc-hpcx-cuda13': ('13.6', 'hpcx-2.52')})
+        del os.environ['ETABLI_CATALOGUE']
+        cat = catalogue.Catalogue()
+        install.discover_installed(cat, lab)
+        n27 = cat.compiler('nvhpc', '27.1')
+        self.assertEqual(n27.entry.variants, ['cuda13.6'])
+        self.assertEqual(n27.entry.aliases, ['cuda12.9', 'cuda12.9-hpcx2.52', 'cuda13.6-hpcx2.52'])
 
 
 
