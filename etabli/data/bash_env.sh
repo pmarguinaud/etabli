@@ -3,10 +3,22 @@
 
 if [ -n "$ETABLI_NATIVE" ] && [ -z "$ETABLI_MODULES_OWN" ]
 then
-  # On the host, with its module command (Lmod, Environment Modules >= 4): keep it and its modules
+  # On the host, with its module command (Lmod, Environment Modules >= 4): keep the command
   if ! declare -F module > /dev/null && [ -f "$ETABLI_MODULES_INIT" ]
   then
     source "$ETABLI_MODULES_INIT"
+  fi
+  # [run] host_modules = hide (default): none of the host's modules, loaded or available, only the label's
+  if declare -F module > /dev/null && [ "$ETABLI_HOST_MODULES" != keep ]
+  then
+    module --force purge > /dev/null 2>&1 || module purge > /dev/null 2>&1
+    # the directories first: the module command must run with the usual IFS (Lmod's does word splitting)
+    IFS=: read -r -a etabli_dirs <<< "$MODULEPATH"
+    for etabli_dir in "${etabli_dirs[@]}"
+    do
+      [ -n "$etabli_dir" ] && module unuse "$etabli_dir" > /dev/null 2>&1
+    done
+    unset etabli_dirs etabli_dir
   fi
 else
   # In the image, or on a host whose module command etabli does not use (none, or Environment Modules 3.2):

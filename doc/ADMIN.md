@@ -456,7 +456,12 @@ module load nvhpc/26.11
 ```
 
 or, on a host without a usable module command, `source <root>/<label>/tools/modules/5.7.0/init/bash` first. `etabli shell --label
-<label>` and `etabli exec --label <label> -- CMD` do this for them.
+<label>` and `etabli exec --label <label> -- CMD` do this for them, and by default hide the host's modules (`[run] host_modules =
+hide`): the modules the host loaded (at login, by `/etc/profile.d` or the user's profile) are unloaded (`module --force purge`)
+and every directory of the host's `MODULEPATH` is removed (`module unuse`), so that `module avail` shows only the label's modules
+and builds and runs do not get the host's compilers or settings (ECMWF's `prgenv/gnu` sets `OMPI_FC=gfortran`, and then
+`mpif90` of NVHPC calls gfortran). `host_modules = keep` keeps them, as on the host; a user can also get a host directory back with
+`module use <dir>` (in `~/<label>/.bashrc` for every shell).
 
 **A container on the host's system** (`[run] home = label`, the default, and a runtime of `[run] host_runtime`, by default
 `apptainer singularity`: the first one found, a command in `PATH` or a full path; SingularityCE needs user namespaces, or its

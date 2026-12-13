@@ -120,6 +120,8 @@ and in the container: work there, or outside your home (`/scratch`).
 * Without an image (a *native* label, as at ECMWF), the same applies: `etabli shell` and `exec` run the host's system in Apptainer
   or SingularityCE (without either, they run on the host, your whole home visible, with a warning).
   Each `etabli exec` takes a couple of seconds more.
+* On a native label, `module avail` shows only etabli's modules: the host's modules are unloaded and hidden in `etabli shell`
+  and `exec`. To use one of the host's, add its directory: `module use <dir>` (in `~/<label>/.bashrc` for every shell).
 
 ### Personal settings
 

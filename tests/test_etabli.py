@@ -1017,5 +1017,24 @@ class TestNative(TmpDir):
                                       env=base, universal_newlines=True)
         self.assertEqual(out.split('\n')[:2], ['own use %s' % mp, 'own avail'])   # no host module: own
 
+    def test_bash_env_host_modules(self):
+        """bash_env.sh, native label with the host's module command: the host's modules are unloaded and their
+        directories removed (host_modules = hide), or kept (keep)."""
+        mp = os.path.join(self.tmp, 'mp')
+        os.makedirs(mp)
+        bash_env = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'etabli', 'data',
+                                'bash_env.sh')
+        host = ('module () { [ "$IFS" = $\' \\t\\n\' ] || { MODULEPATH=bad-IFS; return 1; }; echo "host $*"; case "$1 $2" in "unuse "*) MODULEPATH=$(echo ":$MODULEPATH:" | '
+                'sed "s|:$2:|:|; s|^:||; s|:$||");; "use "*) MODULEPATH=$2${MODULEPATH:+:$MODULEPATH};; esac; }; ')
+        script = host + 'source %s; echo "MODULEPATH=$MODULEPATH"' % bash_env
+        base = {'PATH': '/usr/bin:/bin', 'ETABLI_NATIVE': '1', 'ETABLI_MODULEPATH': mp,
+                'MODULEPATH': '/host/a:/host/b', 'ETABLI_MODULES_INIT': '/nonexistent'}
+        import subprocess
+        out = subprocess.check_output(['bash', '-c', script], env=base, universal_newlines=True).split('\n')
+        self.assertEqual(out[:2], ['host use %s' % mp, 'MODULEPATH=%s' % mp])
+        out = subprocess.check_output(['bash', '-c', script], env=dict(base, ETABLI_HOST_MODULES='keep'),
+                                      universal_newlines=True).split('\n')
+        self.assertEqual(out[:2], ['host use %s' % mp, 'MODULEPATH=%s:/host/a:/host/b' % mp])
+
 if __name__ == '__main__':
     unittest.main()

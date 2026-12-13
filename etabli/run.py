@@ -261,6 +261,13 @@ def gpu_wanted(cfg):
     die('[run] gpu: expected auto, nv or none, got %r' % g)
 
 
+def host_modules(cfg):
+    m = cfg.get('run', 'host_modules', 'hide')
+    if m not in ('hide', 'keep'):
+        die('[run] host_modules: expected hide or keep, got %r' % m)
+    return m
+
+
 def _launch(cfg, argv, label, revision, extra_binds, print_only, is_shell=False):
     lab, rev, path = select(cfg, label, revision)
     rt = runtime.for_label(cfg, lab)
@@ -273,6 +280,7 @@ def _launch(cfg, argv, label, revision, extra_binds, print_only, is_shell=False)
         'ETABLI_MODULES_OWN': '1' if lab.native and lab.native_info()['modules']['kind'] == 'etabli' else '',
         'ETABLI_CODE': CODE_DIR,
         'ETABLI_MODULEPATH': os.path.join(lab.dir, 'modulefiles', 'core'),
+        'ETABLI_HOST_MODULES': host_modules(cfg),
         'ETABLI_MODULES_INIT': lab.modules_init(),
         # every bash in the container gets the module command and the label's modules
         'BASH_ENV': os.path.join(CODE_DIR, 'etabli', 'data', 'bash_env.sh'),
