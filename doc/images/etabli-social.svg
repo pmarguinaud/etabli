@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#16202e"/>
+      <stop offset="1" stop-color="#0d141d"/>
+    </linearGradient>
+    <linearGradient id="wood" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c98a4b"/>
+      <stop offset="1" stop-color="#9a5f2c"/>
+    </linearGradient>
+    <linearGradient id="woodside" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7a4920"/>
+      <stop offset="1" stop-color="#5c3516"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1280" height="640" fill="url(#bg)"/>
+
+  <!-- faint grid -->
+  <g stroke="#ffffff" stroke-opacity="0.035" stroke-width="1">
+    <path d="M0 80H1280M0 160H1280M0 240H1280M0 320H1280M0 400H1280M0 480H1280M0 560H1280"/>
+    <path d="M80 0V640M160 0V640M240 0V640M320 0V640M400 0V640M480 0V640M560 0V640M640 0V640M720 0V640M800 0V640M880 0V640M960 0V640M1040 0V640M1120 0V640M1200 0V640"/>
+  </g>
+
+  <!-- ===== Workbench with the stack ===== -->
+  <g transform="translate(90,0)">
+    <!-- stack: libraries (top) -->
+    <g font-family="DejaVu Sans Mono" font-size="19" text-anchor="middle">
+      <rect x="70" y="150" width="380" height="70" rx="8" fill="#2f8f83"/>
+      <rect x="70" y="150" width="380" height="10" rx="4" fill="#ffffff" fill-opacity="0.15"/>
+      <text x="260" y="193" fill="#eafffb">openmpi · hdf5 · netcdf · mkl</text>
+
+      <!-- compilers -->
+      <rect x="50" y="230" width="420" height="70" rx="8" fill="#d0743c"/>
+      <rect x="50" y="230" width="420" height="10" rx="4" fill="#ffffff" fill-opacity="0.15"/>
+      <text x="260" y="273" fill="#fff4ec">nvhpc · rocm · intel</text>
+
+      <!-- image / host -->
+      <rect x="30" y="310" width="460" height="70" rx="8" fill="#3d6fb0"/>
+      <rect x="30" y="310" width="460" height="10" rx="4" fill="#ffffff" fill-opacity="0.15"/>
+      <text x="260" y="353" fill="#eef5ff">image.sif  |  native host</text>
+    </g>
+
+    <!-- bench top -->
+    <rect x="0" y="388" width="520" height="34" rx="4" fill="url(#wood)"/>
+    <rect x="0" y="422" width="520" height="14" fill="url(#woodside)"/>
+    <g stroke="#7a4920" stroke-opacity="0.45" stroke-width="2" fill="none">
+      <path d="M20 398 C140 394 260 402 500 396"/>
+      <path d="M30 410 C180 414 330 406 505 412"/>
+    </g>
+
+    <!-- vise on the left end -->
+    <rect x="-34" y="380" width="40" height="50" rx="4" fill="#8a96a6"/>
+    <rect x="-46" y="400" width="14" height="10" fill="#6b7685"/>
+    <rect x="-70" y="396" width="26" height="6" rx="3" fill="#b8c2cf"/>
+
+    <!-- legs -->
+    <rect x="30" y="436" width="30" height="150" fill="url(#woodside)"/>
+    <rect x="460" y="436" width="30" height="150" fill="url(#woodside)"/>
+    <rect x="30" y="530" width="460" height="18" fill="#6a3d19"/>
+
+    <!-- a few tools hanging under the bench -->
+    <g fill="#b8c2cf">
+      <!-- chisel -->
+      <g transform="translate(130,450) rotate(6)">
+        <rect x="-7" y="0" width="14" height="34" rx="5" fill="#c98a4b"/>
+        <rect x="-3" y="34" width="6" height="6" fill="#8a96a6"/>
+        <path d="M-6 40 h12 v28 l-6 6 l-6 -6 z"/>
+      </g>
+      <!-- hammer -->
+      <g transform="translate(250,450)">
+        <rect x="-4" y="10" width="8" height="60" rx="3" fill="#c98a4b"/>
+        <rect x="-22" y="0" width="44" height="16" rx="3"/>
+      </g>
+      <!-- screwdriver -->
+      <g transform="translate(360,450) rotate(-6)">
+        <rect x="-7" y="0" width="14" height="30" rx="5" fill="#d0743c"/>
+        <rect x="-2.5" y="30" width="5" height="40"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- ===== Title ===== -->
+  <g font-family="Fira Sans" fill="#f3efe8">
+    <text x="720" y="270" font-size="128" font-weight="700" letter-spacing="-2">etabli</text>
+    <text x="726" y="320" font-size="30" font-style="italic" fill="#c98a4b">établi : a workbench</text>
+    <text x="726" y="392" font-size="27" fill="#b9c4d2">Compiler and library stacks</text>
+    <text x="726" y="428" font-size="27" fill="#b9c4d2">for HPC machines, in container</text>
+    <text x="726" y="464" font-size="27" fill="#b9c4d2">images or on the host.</text>
+  </g>
+  <text x="726" y="560" font-family="DejaVu Sans Mono" font-size="22" fill="#6f7d8f">$ etabli shell</text>
+  <rect x="916" y="541" width="12" height="24" fill="#6f7d8f"/>
+</svg>

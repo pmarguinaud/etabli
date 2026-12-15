@@ -1,5 +1,7 @@
 # etabli
 
+![etabli: compiler and library stacks for HPC machines](doc/images/etabli-social.png)
+
 *établi*: a workbench. Compiler and library stacks for HPC machines, in container images or on the host.
 
 `etabli` installs container images, compilers (NVHPC, ROCm, Intel oneAPI) and the libraries
