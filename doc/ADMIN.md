@@ -141,6 +141,13 @@ etabli shell                              # quick check: a shell in the image; e
 
 `install` reads the label and the revision from the image itself. The file is copied: the `.sif` you gave can be deleted afterwards.
 
+**Certificates.** The image trusts Ubuntu's public roots plus the files of `[build] certificates` (site file of the build machine), merged
+into `/etc/ssl/certs/ca-certificates.crt`. Its environment points `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE`,
+`GIT_SSL_CAINFO` and `SSL_CERT_DIR` there, overriding the host's values (`/etc/pki/...` on RHEL, absent from the image); `ca_bundle`
+in `image/base.ini` sets the path. A site whose proxy intercepts TLS with its own CA must add that CA to `[build] certificates`
+(new label or revision), or point a user to another bundle with `SINGULARITYENV_SSL_CERT_FILE` (`APPTAINERENV_...`), which overrides the
+image's environment.
+
 ## 3. Add a compiler and its libraries
 
 ```
@@ -298,6 +305,9 @@ etabli image upgrade ubuntu-26.04-20260610-r2.sif
 etabli image list                          # * marks the current revision
 ```
 
+An image built by an older release of etabli may lack the CA variables (section 2): its next revision adds them, even when no package
+is new (`image build --from` says `environment to add`). The parent's environment (`LANG`, ...) is kept: the new revision repeats it.
+
 `upgrade` refuses an image whose label differs, whose revision is not current+1, that was not built from the current image (its parent sha256),
 or that removes or changes any installed package. It lists what is added.
 
@@ -375,6 +385,7 @@ no longer used.
 | `needs about N GB` | free space in `[paths] tmp` or `[paths] root` |
 | a component shows `partial` | an install was interrupted: the next install removes and rebuilds it |
 | programs fail with `GLIBC_...` errors in the container | a host `LD_PRELOAD` reached the container: list the variable in `[run] unset_env` |
+| curl, git or Python `requests` fail on certificates in the container | the image lacks the CA variables and the host's (e.g. `CURL_CA_BUNDLE=/etc/pki/...`) reached it: build the next revision (section 4); or a TLS proxy's CA is missing (section 2) |
 | `module: command not found` in a script under `etabli exec` | the script is not run by bash (`sh script`): use `bash script` or a `#!/bin/bash` line |
 | removing a component | not a command yet: `chmod -R u+w <prefix> && rm -rf <prefix>`, and remove its modulefile |
 

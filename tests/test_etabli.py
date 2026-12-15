@@ -190,6 +190,48 @@ class TestInstall(TmpDir):
         self.assertEqual(run.select(self.c, revision='r1')[1], 1)
 
 
+class TestImageEnvironment(TestInstall):
+    """%environment of built images: locale and CA variables; a revision may add only the CA variables."""
+
+    def definition(self, parent=None):
+        self.c = self.cfg('[paths]\nroot = %s\ntmp = %s\n[build]\ncertificates =\n'
+                          % (self.root, os.path.join(self.tmp, 'work')))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            image.build(self.c, parent=parent, output=self.tmp, dry_run=True)
+        return out.getvalue()
+
+    def parent(self, env):
+        pkgs = image.read_packages_list(os.path.join(image.IMAGE_DIR, 'packages.list'))
+        manifest = ''.join('%s\t1\tamd64\n' % p for p in pkgs)
+        path = self.make('p.sif', 2, manifest)
+        with open(path) as f:
+            data = json.load(f)
+        data['files'][image.ENV_FILE] = '#!/bin/sh\n# Custom environment shell code should follow\n\n' + env
+        with open(path, 'w') as f:
+            json.dump(data, f)
+        return path
+
+    def test_r1(self):
+        d = self.definition()
+        self.assertIn('export LANG=', d)
+        for v in image.CA_FILE_VARS:
+            self.assertIn('export %s=/etc/ssl/certs/ca-certificates.crt' % v, d)
+        self.assertIn('export SSL_CERT_DIR=/etc/ssl/certs', d)
+
+    def test_revision_adds_ca(self):
+        d = self.definition(self.parent('  export LANG=fr_FR.UTF-8\n  export LC_ALL=fr_FR.UTF-8\n'))
+        env = d.split('%environment\n', 1)[1].split('\n\n', 1)[0]
+        self.assertTrue(env.startswith('  export LANG=fr_FR.UTF-8\n  export LC_ALL=fr_FR.UTF-8\n'))
+        self.assertIn('export CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt', env)
+        self.assertIn("ADD_PACKAGES=''", read_text(os.path.join(self.tmp, 'work', 'image-build-ubuntu-26.04-20260610-r3',
+                                                              'payload', 'params.sh')))
+
+    def test_nothing_to_add(self):
+        env = ''.join('export %s\n' % ln.split(' ', 1)[1] for ln in image._ca_lines('/x/ca.crt'))
+        self.assertRaises(Die, self.definition, self.parent(env))
+
+
 class TestBinds(TmpDir):
 
     def test_binds(self):

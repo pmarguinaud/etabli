@@ -8,11 +8,15 @@ source /etabli/build/params.sh
 
 export DEBIAN_FRONTEND=noninteractive
 
-apt-get update
-apt-get install -y --no-upgrade $ADD_PACKAGES
+# a revision may only change the environment (%environment): no package, nothing to fetch
+if [ -n "$ADD_PACKAGES" ]
+then
+  apt-get update
+  apt-get install -y --no-upgrade $ADD_PACKAGES
 
-mandb -q
-apt-file update
-apt-get clean
+  mandb -q
+  apt-file update
+  apt-get clean
+fi
 
 source /etabli/build/finish.sh

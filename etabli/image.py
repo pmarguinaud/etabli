@@ -18,7 +18,7 @@ import re
 import shutil
 
 from . import runtime
-from .util import (CODE_DIR, Lock, atomic_symlink, code_version, die, info, read_text,
+from .util import (CODE_DIR, Die, Lock, atomic_symlink, code_version, die, info, read_text,
                    sha256, warn, write_text)
 
 IMAGE_DIR = os.path.join(CODE_DIR, 'image')
@@ -31,6 +31,11 @@ L_PARENT = 'etabli.parent-sha256'
 L_CODE = 'etabli.code-version'
 
 MANIFEST = '/etabli/packages.txt'
+ENV_FILE = '/.singularity.d/env/90-environment.sh'
+
+# CA bundle variables set by the image's %environment: the runtime passes the host's environment, whose values
+# (e.g. RHEL's /etc/pki/...) do not exist in the image; %environment is read after it, and overrides them
+CA_FILE_VARS = ('SSL_CERT_FILE', 'CURL_CA_BUNDLE', 'REQUESTS_CA_BUNDLE', 'GIT_SSL_CAINFO')
 
 
 # --- names --------------------------------------------------------------
@@ -105,6 +110,34 @@ def _params(values):
     return ''.join('%s=%s\n' % (k, quote([str(v)])) for k, v in sorted(values.items()))
 
 
+def _env_lines(text):
+    """The shell lines of a %environment (or of the 90-environment.sh made from it), without comments."""
+    lines = []
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith('#') and line not in lines:
+            lines.append(line)
+    return lines
+
+
+def _ca_lines(bundle):
+    """%environment lines pointing the CA variables to the image's bundle (none if bundle is empty)."""
+    if not bundle:
+        return []
+    lines = ['export %s=%s' % (v, bundle) for v in CA_FILE_VARS]
+    lines.append('export SSL_CERT_DIR=%s' % os.path.dirname(bundle))
+    return lines
+
+
+def _environment(lines):
+    return ('%environment\n' + ''.join('  %s\n' % ln for ln in lines) + '\n') if lines else ''
+
+
+def _exported(line):
+    m = re.match(r'^export\s+([A-Za-z_][A-Za-z0-9_]*)=', line)
+    return m.group(1) if m else None
+
+
 def build(cfg, parent=None, add=(), output=None, dry_run=False):
     rt = runtime.get(cfg)
     packages = read_packages_list(os.path.join(IMAGE_DIR, 'packages.list'))
@@ -121,9 +154,20 @@ def build(cfg, parent=None, add=(), output=None, dry_run=False):
         present = set(p for p, v, a in parse_manifest(rt.read_file(parent, MANIFEST)))
         new = [p for p in packages if p not in present]
         new += [p for p in add if p not in present and p not in new]
-        if not new:
-            die('nothing to add: every package of image/packages.list is already in %s' % parent)
-        info('parent %s %s; packages to add: %s' % (label, rev_name(revision - 1), ' '.join(new)))
+        # the parent's environment plus the CA lines it lacks: SingularityCE appends a new %environment to the parent's
+        # (its lines then appear twice, harmlessly), but a runtime that replaced it would lose them
+        try:
+            env_old = _env_lines(rt.read_file(parent, ENV_FILE))
+        except Die:
+            env_old = []
+        have = set(_exported(ln) for ln in env_old)
+        env_add = [ln for ln in _ca_lines(_base_config().get('ca_bundle', '')) if _exported(ln) not in have]
+        if not new and not env_add:
+            die('nothing to add: every package of image/packages.list and the CA variables are already in %s'
+                % parent)
+        info('parent %s %s; packages to add: %s' % (label, rev_name(revision - 1), ' '.join(new) or 'none'))
+        if env_add:
+            info('environment to add: %s' % '; '.join(env_add))
         parent_sha = sha256(parent)
         labels = {
             L_LABEL: label,
@@ -137,7 +181,7 @@ def build(cfg, parent=None, add=(), output=None, dry_run=False):
         header = 'Bootstrap: localimage\nFrom: %s\n' % parent
         post = 'post-add.sh'
         certificates = []
-        environment = ''
+        environment = _environment(env_old + env_add) if env_add else ''
     else:
         if add:
             die('--add is only for upgrades (with --from); for r1, edit image/packages.list')
@@ -167,10 +211,10 @@ def build(cfg, parent=None, add=(), output=None, dry_run=False):
         for c in certificates:
             if not os.path.isfile(c):
                 die('[build] certificates: file not found: %s' % c)
-        environment = ''
+        lines = []
         if base.get('locale'):
-            loc = base['locale']
-            environment = ('%%environment\n  export LANG=%s\n  export LC_ALL=%s\n\n' % (loc, loc))
+            lines += ['export LANG=%s' % base['locale'], 'export LC_ALL=%s' % base['locale']]
+        environment = _environment(lines + _ca_lines(base.get('ca_bundle', '')))
 
     output = os.path.abspath(output or '.')
     if os.path.isdir(output):
