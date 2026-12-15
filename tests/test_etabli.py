@@ -10,6 +10,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -230,6 +231,29 @@ class TestImageEnvironment(TestInstall):
     def test_nothing_to_add(self):
         env = ''.join('export %s\n' % ln.split(' ', 1)[1] for ln in image._ca_lines('/x/ca.crt'))
         self.assertRaises(Die, self.definition, self.parent(env))
+
+
+class TestStampAccess(TmpDir):
+
+    def test_access_time_now_modification_kept(self):
+        top = os.path.join(self.tmp, 'prefix')
+        os.makedirs(os.path.join(top, 'include'))
+        f = os.path.join(top, 'include', 'mkl.h')
+        with open(f, 'w') as fh:
+            fh.write('x')
+        link = os.path.join(top, 'lib.so')
+        os.symlink('include/mkl.h', link)
+        old = 1775000000                                  # April 2026, like the files of Intel's installer
+        for p in (f, os.path.join(top, 'include'), top):
+            os.utime(p, (old, old))
+        os.chmod(f, 0o444)                                # read-only files too
+        before = time.time() - 5
+        install.stamp_access(top)
+        for p in (f, os.path.join(top, 'include'), top):
+            st = os.stat(p)
+            self.assertGreater(st.st_atime, before, p)
+            self.assertEqual(int(st.st_mtime), old, p)
+        self.assertGreater(os.lstat(link).st_atime, before)
 
 
 class TestBinds(TmpDir):

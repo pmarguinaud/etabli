@@ -125,7 +125,7 @@ def check_tools(own_modules):
 
 def build_modules(cfg, lab, version):
     """Build Environment Modules into <label>/tools/modules/<version>; return its init script for bash."""
-    from .install import fetch, make_read_only, remove_tree
+    from .install import fetch, make_read_only, remove_tree, stamp_access
     prefix = os.path.join(lab.dir, 'tools', 'modules', version)
     init = os.path.join(prefix, 'init', 'bash')
     if os.path.isfile(os.path.join(prefix, '.etabli.json')):
@@ -163,6 +163,7 @@ def build_modules(cfg, lab, version):
         'component': 'tools/modules/%s' % version, 'url': entry.url,
         'sha256': getattr(entry, 'checked_sha256', entry.sha256), 'code': code_version(),
         'user': os.environ.get('USER', ''), 'date': time.strftime('%Y-%m-%dT%H:%M:%S')}, indent=1) + '\n')
+    stamp_access(prefix)
     make_read_only(prefix)
     remove_tree(bdir)
     return init

@@ -105,6 +105,10 @@ cwd`, and binds of `~/<label>` at its own path, of each dotfile of `~/<label>` i
 home in the image"): builds do not see the installer's `~/.cache`, `~/.local`... It needs a runtime with `--no-mount` (recent SingularityCE, Apptainer; check with `singularity exec --help`) that lets users
 choose their home and binds. A site directory bound by `binds` must not contain the users' homes (it would show them whole).
 
+* **`[paths] root` must not be on a purged file system** (Belenos `/scratch`: files not accessed for a while are deleted). A purge
+  removes the files nobody reads (headers, CPU-specific kernels, docs) and leaves a broken install that `etabli status` still shows as
+  installed. `tmp` (build trees) may be there. etabli sets the access time of every installed file to the install time (vendor
+  installers keep months-old times, which a purge takes for unused files): this only gives a fresh install the full delay.
 * `${env:NAME}` is an environment variable; `${option}` is another option of the same section.
 * `etabli config` prints the site chosen, the files read and the resolved values. **Run it first** on each machine.
 * Local settings that should not go back into the repository go in a separate file named by `ETABLI_CONFIG=/path/to/local.ini`.

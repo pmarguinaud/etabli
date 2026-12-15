@@ -59,16 +59,30 @@ def build_dir(cfg, lab, comp_id):
     return os.path.join(cfg.tmp(), 'build', lab.name, comp_id)
 
 
-# chmod processes running at once: on a parallel file system (Lustre), each change waits for the metadata server
+# chmod/touch processes running at once: on a parallel file system (Lustre), each change waits for the metadata server
 CHMOD_JOBS = 8
 
 
-def _chmod_found(path, find_args, mode):
-    """chmod mode the files that `find path find_args` lists, CHMOD_JOBS chmod at a time; True if all went well."""
+def _run_found(path, find_args, cmd):
+    """Run cmd on the files that `find path find_args` lists, CHMOD_JOBS at a time; True if all went well."""
     find = subprocess.Popen(['find', path] + find_args + ['-print0'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    rc = subprocess.call(['xargs', '-0', '-r', '-P', str(CHMOD_JOBS), '-n', '256', 'chmod', mode], stdin=find.stdout)
+    rc = subprocess.call(['xargs', '-0', '-r', '-P', str(CHMOD_JOBS), '-n', '256'] + cmd, stdin=find.stdout)
     find.stdout.close()
     return (find.wait() == 0) and (rc == 0)
+
+
+def _chmod_found(path, find_args, mode):
+    """chmod mode the files that `find path find_args` lists, in parallel; True if all went well."""
+    return _run_found(path, find_args, ['chmod', mode])
+
+
+def stamp_access(path):
+    """Set the access time of everything in path to now, keeping modification times (touch -a; -h: links themselves).
+    Vendor installers (Intel) keep their files' original times, months old: a scratch purge based on access time
+    would take a fresh install for an unused one, and delete it at its next run. This only restarts the clock: an
+    installed tree must not live on a purged file system."""
+    if not _run_found(path, [], ['touch', '-a', '-h', '-c']):
+        warn('%s: could not set the access time of every file' % path)
 
 
 def make_read_only(path):
@@ -418,6 +432,7 @@ class Build(object):
         if group:
             subprocess.call(['chgrp', '-R', group, self.prefix])
         write_text(os.path.join(self.prefix, MARKER), json.dumps(rec, indent=1) + '\n')
+        stamp_access(self.prefix)
         # installed trees are read-only: nothing changes them by mistake
         make_read_only(self.prefix)
         remove_tree(self.dir)
