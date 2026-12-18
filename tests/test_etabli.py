@@ -232,6 +232,54 @@ class TestImageEnvironment(TestInstall):
         env = ''.join('export %s\n' % ln.split(' ', 1)[1] for ln in image._ca_lines('/x/ca.crt'))
         self.assertRaises(Die, self.definition, self.parent(env))
 
+    def test_certificates(self):
+        crt = self.write_file('site.crt', 'x')
+        missing = os.path.join(self.tmp, 'missing.crt')
+        c = self.cfg('[build]\ncertificates = %s ?%s\n' % (crt, missing))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(image.build_certificates(c), [crt])
+        self.assertIn(missing, err.getvalue())
+        c = self.cfg('[build]\ncertificates = %s\n' % missing)
+        self.assertRaises(Die, image.build_certificates, c)
+        self.assertEqual(image.build_certificates(self.cfg('[build]\ncertificates =\n')), [])
+
+
+class TestRuntime(TmpDir):
+    """The runtime of image labels: auto, and Apptainer installed as `singularity`."""
+
+    def fake(self, name, version):
+        path = self.write_file('bin/%s' % name, '#!/bin/sh\necho "%s"\n' % version)
+        os.chmod(path, 0o755)
+        return path
+
+    def test_flavour(self):
+        self.assertEqual(runtime.flavour(self.fake('singularity', 'apptainer version 1.4.5')), 'apptainer')
+        self.assertEqual(runtime.flavour(self.fake('a/apptainer', 'singularity-ce version 4.1.1')), 'singularity')
+        self.assertEqual(runtime.flavour(self.fake('b/singularity', '')), 'singularity')    # no answer: the name
+        self.assertEqual(runtime.flavour(self.fake('c/apptainer', '')), 'apptainer')
+
+    def test_get(self):
+        os.environ['PATH'] = os.path.join(self.tmp, 'bin')
+        sing = self.fake('singularity', 'apptainer version 1.4.5')
+        rt = runtime.get(self.cfg('[run]\nruntime = auto\n'))
+        self.assertIsInstance(rt, runtime.Apptainer)                 # Apptainer's alias: Apptainer's variables
+        self.assertEqual(rt.command, sing)
+        self.assertEqual(rt.env_prefix, 'APPTAINERENV_')
+        appt = self.fake('apptainer', 'apptainer version 1.4.5')
+        self.assertEqual(runtime.get(self.cfg('[run]\nruntime = auto\n')).command, appt)    # apptainer first
+        rt = runtime.get(self.cfg('[run]\nruntime = singularity\n'))
+        self.assertEqual((rt.command, rt.env_prefix), ('singularity', 'APPTAINERENV_'))
+        ce = self.fake('ce/singularity', 'singularity-ce version 4.1.1')
+        rt = runtime.get(self.cfg('[run]\nruntime = auto\nruntime_command = %s\n' % ce))
+        self.assertEqual((rt.command, rt.env_prefix, rt.tmp_variable), (ce, 'SINGULARITYENV_', 'SINGULARITY_TMPDIR'))
+        os.environ['PATH'] = os.path.join(self.tmp, 'none')
+        rt = runtime.get(self.cfg('[run]\nruntime = auto\nhost_runtime = /nonexistent %s\n' % ce))
+        self.assertEqual((rt.command, rt.env_prefix), (ce, 'SINGULARITYENV_'))      # host_runtime, outside PATH
+        rt = runtime.get(self.cfg('[run]\nruntime = auto\nhost_runtime = /nonexistent\n'))
+        self.assertEqual(rt.command, 'singularity')                                   # nothing: fails when run
+        self.assertRaises(Die, runtime.get, self.cfg('[run]\nruntime = docker\n'))
+
 
 class TestStampAccess(TmpDir):
 

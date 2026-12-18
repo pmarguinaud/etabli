@@ -95,6 +95,7 @@ group      =                            # optional: chgrp -R of each installed c
 on_failure = ask                        # section 5
 
 [run]
+runtime = auto                          # auto (default): apptainer, else singularity, from PATH; or apptainer, singularity
 binds = /scratch                        # bound in shell/exec when it exists
 home  = label                           # the container's home shows ~/<label> and its dotfiles (default); host: the whole home
 home_keep = .ssh .gitconfig .config/git .netrc .Xauthority   # entries of the home kept in the container (home = label)
@@ -130,6 +131,32 @@ The host module only sets `PATH` and `ETABLI_SITE`, and uses only Environment Mo
 
 **On the build machine.** Any Linux machine with Singularity or Apptainer, `--fakeroot` (or a `/etc/subuid` entry), and access to
 `snapshot.ubuntu.com` and Docker Hub. It does not need to see `/opt/softs`. Use the same code release as on the target machine.
+An image built with Apptainer runs with SingularityCE and the reverse (both write SIF): build where it is convenient.
+
+**Runtime.** `[run] runtime = auto` (the default) takes `apptainer`, else `singularity`, from `PATH`; `runtime = apptainer` or
+`singularity` names one, and `runtime_command` a full path. Apptainer also installs itself as `singularity`: etabli asks the command
+(`--version`) and passes the container's variables with the prefix it really reads (`APPTAINERENV_` or `SINGULARITYENV_`).
+
+**Build machine under Ubuntu ≥ 23.10 with Apptainer** (unprivileged install from Ubuntu's or Apptainer's `.deb`, no setuid starter).
+Ubuntu restricts unprivileged user namespaces with AppArmor (`kernel.apparmor_restrict_unprivileged_userns = 1`); without a profile
+for Apptainer, builds fail with `Could not write info to setgroups: Permission denied` and `exec` with `Failed to create container
+process: Operation not permitted`. Once, as root:
+
+```
+apt install uidmap squashfuse fuse2fs         # newuidmap (needed when the user has a /etc/subuid entry); SIF mounted without extraction
+cat > /etc/apparmor.d/apptainer << 'PROFILE'
+abi <abi/4.0>,
+include <tunables/global>
+profile apptainer /usr/lib/x86_64-linux-gnu/apptainer/bin/starter{,-suid} flags=(unconfined) {
+  userns,
+  include if exists <local/apptainer>
+}
+PROFILE
+apparmor_parser -r /etc/apparmor.d/apptainer
+```
+
+(The starter's path: `dpkg -L apptainer | grep bin/starter`; Apptainer's own `.deb` puts it in `/usr/libexec/apptainer/bin`.) When a
+build fails, etabli prints these causes if it finds them on the host.
 
 ```
 etabli --site laptop image build         # about 10 min -> ./ubuntu-26.04-20260610-r1.sif, and its sha256
@@ -151,6 +178,9 @@ into `/etc/ssl/certs/ca-certificates.crt`. Its environment points `SSL_CERT_FILE
 in `image/base.ini` sets the path. A site whose proxy intercepts TLS with its own CA must add that CA to `[build] certificates`
 (new label or revision), or point a user to another bundle with `SINGULARITYENV_SSL_CERT_FILE` (`APPTAINERENV_...`), which overrides the
 image's environment.
+A path written `?path` in `[build] certificates` is optional: added when the file exists on the build machine, otherwise skipped
+with a warning, so that one site file serves machines with and without the site's certificates. `image build` prints the
+certificates it adds.
 
 ## 3. Add a compiler and its libraries
 
@@ -405,6 +435,7 @@ no longer used.
 | a component shows `partial` | an install was interrupted: the next install removes and rebuilds it |
 | programs fail with `GLIBC_...` errors in the container | a host `LD_PRELOAD` reached the container: list the variable in `[run] unset_env` |
 | curl, git or Python `requests` fail on certificates in the container | the image lacks the CA variables and the host's (e.g. `CURL_CA_BUNDLE=/etc/pki/...`) reached it: build the next revision (section 4); or a TLS proxy's CA is missing (section 2) |
+| `image build` fails with `setgroups: Permission denied`, `newuidmap was not found` or `Operation not permitted` | the build machine's user namespaces: section 2, "Build machine under Ubuntu" |
 | `module: command not found` in a script under `etabli exec` | the script is not run by bash (`sh script`): use `bash script` or a `#!/bin/bash` line |
 | removing a component | not a command yet: `chmod -R u+w <prefix> && rm -rf <prefix>`, and remove its modulefile |
 
