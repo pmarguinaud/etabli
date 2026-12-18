@@ -256,6 +256,90 @@ class TestStampAccess(TmpDir):
         self.assertGreater(os.lstat(link).st_atime, before)
 
 
+class TestCudaGlibcMath(TmpDir):
+    """recipes/cuda-glibc-math.pl on headers with the lines it edits (as in CUDA 12.9)."""
+
+    SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'recipes',
+                          'cuda-glibc-math.pl')
+
+    FUNCS = (('double', 'rsqrt'), ('float', 'rsqrtf'), ('double', 'sinpi'), ('float', 'sinpif'),
+             ('double', 'cospi'), ('float', 'cospif'))
+
+    def header(self, spec=''):
+        h = '#if !defined(__MATH_FUNCTIONS_H__)\n#define __MATH_FUNCTIONS_H__\n'
+        for t, f in self.FUNCS:
+            h += 'extern __DEVICE_FUNCTIONS_DECL__ __device_builtin__ %-6s                 %s(%s x)%s;\n' % (t, f, t, spec)
+        for t, f in self.FUNCS:
+            h += '__func__(%s %s(%s a));\n\n' % (t, f, t)
+        return h + '#endif\n'
+
+    def source(self):
+        s = ''
+        for t, f in self.FUNCS:
+            const = 'const ' if (f.startswith('rsqrt') or t == 'float') else ''
+            s += '__func__(%s %s(%s%s a))\n{\n  return a;\n}\n\n' % (t, f, const, t)
+        return s
+
+    def make(self, header, source):
+        inc = os.path.join(self.tmp, 'include')
+        os.makedirs(os.path.join(inc, 'crt'))
+        for name, text in (('math_functions.h', header), ('math_functions.hpp', source)):
+            with open(os.path.join(inc, 'crt', name), 'w') as f:
+                f.write(text)
+            os.chmod(os.path.join(inc, 'crt', name), 0o444)
+        os.chmod(os.path.join(inc, 'crt'), 0o555)
+        return inc
+
+    def run_script(self, inc):
+        import subprocess
+        p = subprocess.run(['perl', self.SCRIPT, inc], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           universal_newlines=True)
+        return p.returncode, p.stdout + p.stderr
+
+    def text(self, inc, name):
+        return read_text(os.path.join(inc, 'crt', name))
+
+    def test_patch_once(self):
+        inc = self.make(self.header(), self.source())
+        rc, out = self.run_script(inc)
+        self.assertEqual(rc, 0, out)
+        self.assertIn('patched', out)
+        h, hpp = self.text(inc, 'math_functions.h'), self.text(inc, 'math_functions.hpp')
+        self.assertIn('rsqrt(double x) __NV_GLIBC_RSQRT_SPECIFIER;', h)
+        self.assertIn('cospif(float x) __NV_GLIBC_PI_SPECIFIER;', h)
+        self.assertIn('#if __GLIBC_PREREQ(2,41)', h)
+        self.assertIn('#if ! __NV_GLIBC_PI_FUNCS\n__func__(double sinpi(double a));\n#endif', h)
+        self.assertIn('__func__(float rsqrtf(const float a) __NV_GLIBC_RSQRT_SPECIFIER)', hpp)
+        self.assertIn('#if ! __NV_GLIBC_PI_FUNCS\n__func__(float cospif(const float a))\n{\n  return a;\n}\n#endif\n', hpp)
+        # originals kept, modes kept (installed trees are read-only)
+        self.assertEqual(self.text(inc, 'math_functions.h.etabli-orig'), self.header())
+        self.assertEqual(self.text(inc, 'math_functions.hpp.etabli-orig'), self.source())
+        self.assertEqual(os.stat(os.path.join(inc, 'crt')).st_mode & 0o777, 0o555)
+        self.assertEqual(os.stat(os.path.join(inc, 'crt', 'math_functions.h')).st_mode & 0o777, 0o444)
+        # a second run changes nothing
+        rc, out = self.run_script(inc)
+        self.assertEqual(rc, 0, out)
+        self.assertIn('already patched', out)
+        self.assertEqual(self.text(inc, 'math_functions.h'), h)
+
+    def test_cuda13_left_alone(self):
+        inc = self.make(self.header(spec=' noexcept(true)'), self.source())
+        rc, out = self.run_script(inc)
+        self.assertEqual(rc, 0, out)
+        self.assertIn('nothing to do', out)
+        self.assertEqual(self.text(inc, 'math_functions.h'), self.header(spec=' noexcept(true)'))
+        self.assertFalse(os.path.exists(os.path.join(inc, 'crt', 'math_functions.h.etabli-orig')))
+
+    def test_unexpected_headers_refused(self):
+        # a host declaration missing: nothing is written
+        inc = self.make(self.header().replace('__func__(float sinpif(float a));\n', ''), self.source())
+        rc, out = self.run_script(inc)
+        self.assertEqual(rc, 1, out)
+        self.assertIn('unexpected headers', out)
+        self.assertNotIn('__NV_GLIBC', self.text(inc, 'math_functions.h'))
+        self.assertFalse(os.path.exists(os.path.join(inc, 'crt', 'math_functions.h.etabli-orig')))
+
+
 class TestBinds(TmpDir):
 
     def test_binds(self):

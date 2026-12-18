@@ -221,6 +221,21 @@ makes one module per (CUDA, HPC-X), named after their versions. For 26.11:
   variants_exclude = cuda13*
   ```
 
+**CUDA 12 and recent images.** On an image with glibc ≥ 2.41 (Ubuntu 26.04: 2.43), `nvcc` of CUDA 12 cannot compile even an empty
+`.cu` file: glibc declares the C23 functions `sinpi`, `sinpif`, `cospi`, `cospif` (2.41), `rsqrt`, `rsqrtf` (2.42) with `noexcept`,
+CUDA 12's `crt/math_functions.h` declares them without ("exception specification is incompatible with that of previous function").
+NVIDIA fixed this in CUDA 13 only, which does not support the V100s. The `install` step of the `nvhpc` recipe therefore runs
+`recipes/cuda-glibc-math.pl` on each CUDA of the SDK: it makes the same change as NVIDIA in `crt/math_functions.h` and `.hpp` (the
+declarations get glibc's specifier when glibc declares the functions, so the headers are unchanged with an older glibc), keeps the
+originals as `*.etabli-orig`, leaves alone the CUDA that already have the fix, and refuses headers it does not recognise. It can also be
+run by hand on an installed SDK (`perl recipes/cuda-glibc-math.pl <sdk>/Linux_x86_64/<version>/cuda/12.9/targets/x86_64-linux/include`):
+it restores the read-only modes, and a second run changes nothing.
+
+`nvcc` of CUDA 12 also refuses gcc > 14, and gcc 15's libstdc++ does not parse with it even when forced
+(`-allow-unsupported-compiler`): such an image needs an older `g++-<N>` as host compiler (`nvcc -ccbin g++-14`, or
+`CMAKE_CUDA_HOST_COMPILER=g++-14` for CMake). The `check` step compiles and runs a small `.cu` file with the first host compiler `nvcc`
+accepts (`g++`, then the newest `g++-<N>`); when there is none, it only warns, since the rest of the SDK works without `nvcc`.
+
   The alias of a variant left out is left out too.
 * `compiler add` writes the modulefiles of the variants; `modules refresh` rewrites them (after a code upgrade, or a change of
   `variants_exclude`), and removes those it wrote for variants that are no longer there.
