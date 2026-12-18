@@ -138,6 +138,23 @@ def _exported(line):
     return m.group(1) if m else None
 
 
+def build_certificates(cfg):
+    """The files of [build] certificates: each must exist, except those written ?path (optional, skipped with a warning
+    when missing: the same site file serves build machines with and without the site's certificates)."""
+    found = []
+    for c in cfg.getlist('build', 'certificates'):
+        optional = c.startswith('?')
+        if optional:
+            c = c[1:]
+        if os.path.isfile(c):
+            found.append(c)
+        elif optional:
+            warn('[build] certificates: optional file not found, not added: %s' % c)
+        else:
+            die('[build] certificates: file not found: %s (write ?%s to make it optional)' % (c, c))
+    return found
+
+
 def build(cfg, parent=None, add=(), output=None, dry_run=False):
     rt = runtime.get(cfg)
     packages = read_packages_list(os.path.join(IMAGE_DIR, 'packages.list'))
@@ -207,10 +224,8 @@ def build(cfg, parent=None, add=(), output=None, dry_run=False):
         }
         header = 'Bootstrap: docker\nFrom: %s\n' % base['base']
         post = 'post-r1.sh'
-        certificates = cfg.getlist('build', 'certificates')
-        for c in certificates:
-            if not os.path.isfile(c):
-                die('[build] certificates: file not found: %s' % c)
+        certificates = build_certificates(cfg)
+        info('certificates added to the image: %s' % (' '.join(certificates) or 'none (Ubuntu\'s public roots only)'))
         lines = []
         if base.get('locale'):
             lines += ['export LANG=%s' % base['locale'], 'export LC_ALL=%s' % base['locale']]

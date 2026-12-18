@@ -55,8 +55,6 @@ apt-file update
 
 echo 'source /usr/share/modules/init/bash' >> /etc/bash.bashrc
 
-rm -rf /home/ubuntu
-
 apt-get clean
 
 source /etabli/build/finish.sh
