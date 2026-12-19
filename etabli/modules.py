@@ -205,11 +205,14 @@ _ccbin_found = {}
 
 def nvcc_host_compiler(lab, nvcc):
     """The host compiler nvcc accepts on the label's system (its current image, or the host for a native label): g++,
-    another g++-<N>, or None (none, or nvcc missing). Asked once per label, revision and nvcc."""
-    from . import image, runtime
-    if not os.path.isfile(nvcc):
+    another g++-<N>, or None (none, nvcc missing, or no image). Asked once per label, revision and nvcc."""
+    from . import runtime
+    if not (os.path.isfile(nvcc) and os.access(nvcc, os.X_OK)):
         return None
     rev = None if lab.native else lab.current()
+    if (rev is None) and not lab.native:
+        warn('label %s has no current image: nvcc not asked for its host compiler' % lab.name)
+        return None
     key = (lab.dir, rev, nvcc)
     if key not in _ccbin_found:
         cfg = lab.cfg
@@ -220,8 +223,6 @@ def nvcc_host_compiler(lab, nvcc):
             if lab.native:
                 argv, env = inner, None
             else:
-                if rev is None:
-                    die('label %s has no current image' % lab.name)
                 rt = runtime.for_label(cfg, lab)
                 argv = rt.exec_argv(lab.path(rev), inner, binds=[cfg.root(), cfg.tmp()], pwd=d, cleanenv=True)
                 env = rt.host_env(clean=True)
