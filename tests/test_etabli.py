@@ -859,7 +859,8 @@ class TestModules(TmpDir):
         text = read_text(modules.path(lab, nv))
         self.assertIn('conflict intel nvhpc rocm', text)
         self.assertRegex(text, r'setenv +NVHPC_DEFAULT_CUDA 12.9')
-        self.assertRegex(text, r'setenv +NVHPC_CUDA_HOME +\$sdk/cuda/12.9\n')
+        self.assertRegex(text, r'setenv +CUDACXX +\$sdk/cuda/12.9/bin/nvcc\n')
+        self.assertNotRegex(text, r'setenv +NVHPC_CUDA_HOME')
         self.assertIn('math_libs/12.9/lib64', text)
         self.assertIn('module use %s/modulefiles/nvhpc-26.9' % lab.dir, text)
         nc = cat.libs_of(nv)[1]
@@ -984,7 +985,8 @@ class TestModules(TmpDir):
         self.assertIn('# compilers/nvhpc/26.11, variant nvhpc/26.11-cuda13.4,', text)
         self.assertIn('Linux_x86_64/26.11', text)
         self.assertRegex(text, r'setenv +NVHPC_DEFAULT_CUDA 13.4')
-        self.assertRegex(text, r'setenv +NVHPC_CUDA_HOME +\$sdk/cuda/13.4\n')
+        self.assertRegex(text, r'setenv +CUDACXX +\$sdk/cuda/13.4/bin/nvcc\n')
+        self.assertNotRegex(text, r'setenv +NVHPC_CUDA_HOME')
         self.assertIn('module use %s/modulefiles/nvhpc-26.11\n' % lab.dir, text)
         self.assertIn('setenv ETABLI_COMPILER nvhpc/26.11-cuda13.4', text)
         # a variant renamed or dropped: its modulefile removed, not a modulefile etabli did not write
@@ -999,11 +1001,12 @@ class TestModules(TmpDir):
         sdk = os.path.join(lab.dir, nv.id)
         for d in ('modulefiles/nvhpc-hpcx-cuda12', 'modulefiles/nvhpc-hpcx-cuda13', 'Linux_x86_64/26.11/cuda/12.9/bin'):
             os.makedirs(os.path.join(sdk, d))
+        self.write_file(os.path.relpath(os.path.join(sdk, 'Linux_x86_64/26.11/cuda/12.9/bin/nvcc'), self.tmp), '')
         for f in ('nvhpc-hpcx-cuda12', 'nvhpc-hpcx-cuda13'):
             self.write_file('root/%s/%s/modulefiles/%s/26.11' % (lab.name, nv.id, f), '#%Module\n')
         self.assertEqual(install.usable_variants(cat, lab, nv), [])
         self.assertTrue(any(p.endswith('cuda/13.4') for p in modules.missing_paths(cat, lab, v)))
-        os.makedirs(os.path.join(sdk, 'Linux_x86_64/26.11/cuda/13.4/bin'))
+        self.write_file(os.path.relpath(os.path.join(sdk, 'Linux_x86_64/26.11/cuda/13.4/bin/nvcc'), self.tmp), '')
         self.assertEqual([x.module for x in install.usable_variants(cat, lab, nv)], ['nvhpc/26.11-cuda13.4'])
         self.write_file('root/%s/%s/modulefiles/nvhpc-hpcx-2.20-cuda12/26.11' % (lab.name, nv.id), '#%Module\n')
         self.assertEqual([x.module for x in install.usable_variants(cat, lab, nv)],
@@ -1048,7 +1051,8 @@ class TestModules(TmpDir):
             self.write_file(os.path.relpath(os.path.join(sdk, 'modulefiles', name, version), self.tmp),
                             '#%%Module\nset version %s\nset cudaver %s\nset hpcxmoddir $nvcommdir/hpcx/%s/modulefiles\n'
                             % (version, cuda, hpcx))
-            os.makedirs(os.path.join(sdk, 'Linux_x86_64', version, 'cuda', cuda, 'bin'), exist_ok=True)
+            self.write_file(os.path.relpath(os.path.join(sdk, 'Linux_x86_64', version, 'cuda', cuda, 'bin', 'nvcc'),
+                                            self.tmp), '')
         hpcx = {}
         for cuda, h in mods.values():
             if h != 'latest':

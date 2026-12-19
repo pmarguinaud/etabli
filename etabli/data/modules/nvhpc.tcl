@@ -9,9 +9,10 @@ source $prefix/modulefiles/@SDK_MODULE@/@VERSION@
 # default CUDA of the compilers (-gpu=cudaXX.Y)
 setenv NVHPC_DEFAULT_CUDA @CUDA@
 setenv CUDA_HOME          $sdk/cuda/@CUDA@
-# compilers/bin has an nvcc wrapper that ignores NVHPC_DEFAULT_CUDA and takes the newest CUDA, unless NVHPC_CUDA_HOME
-# names one: CMake finds that wrapper next to nvc++ whatever PATH says. The compilers take the same CUDA from it.
-setenv NVHPC_CUDA_HOME    $sdk/cuda/@CUDA@
+# compilers/bin has an nvcc wrapper that ignores NVHPC_DEFAULT_CUDA and takes the newest CUDA, and CMake finds it next to
+# nvc++ whatever PATH says: CUDACXX gives CMake the nvcc of this CUDA. (Not NVHPC_CUDA_HOME, which the wrapper follows:
+# with it the compilers no longer link the SDK's math libraries, math_libs/<cuda>: -lcublas, -cudalib=cublas fail.)
+setenv CUDACXX            $sdk/cuda/@CUDA@/bin/nvcc
 # the SDK module has cuda/@CUDA@/bin in PATH after compilers/bin: --duplicates puts it again in front
 prepend-path --duplicates PATH $sdk/cuda/@CUDA@/bin
 
