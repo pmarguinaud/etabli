@@ -46,11 +46,16 @@ libraries visible (run `module avail` again):
 ### GPUs (NVHPC)
 
 The GPUs on Belenos and Taranis are V100s (`cc70`). CUDA 13 no longer supports them, so the `nvhpc` module makes CUDA 12.9 the
-default (`NVHPC_DEFAULT_CUDA=12.9`), and its `nvcc`, `CUDA_HOME` and math libraries (cuBLAS, cuFFT...) are those of CUDA 12.9:
+default (`NVHPC_DEFAULT_CUDA=12.9`, `NVHPC_CUDA_HOME`), and its `nvcc` (also the one CMake finds next to `nvc++`), `CUDA_HOME` and
+math libraries (cuBLAS, cuFFT...) are those of CUDA 12.9:
 
 ```
 nvfortran -acc -gpu=cc70 ...          # = -gpu=cc70,cuda12.9
 ```
+
+`nvcc` of CUDA 12.9 does not accept the image's default gcc (15): give it `g++-14` as host compiler, `nvcc -ccbin g++-14`, or
+for CMake `-DCMAKE_CUDA_HOST_COMPILER=g++-14` (or `CUDAHOSTCXX=g++-14` before the first configure). `nvfortran -cuda` and
+`nvc++ -cuda` do not need it.
 
 `nvhpc/26.11-cuda12.9` is another name of `nvhpc/26.11`, the same on every machine: scripts that name the CUDA they want can use it.
 
