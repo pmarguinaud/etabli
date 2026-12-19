@@ -881,6 +881,72 @@ class TestModules(TmpDir):
         self.assertIn('ETABLI_LDFLAGS -Wl,-rpath,$prefix/lib', text)
         self.assertIn('prepend-path PATH', modules.host_text(cfg))
 
+    def fake_nvcc(self, accepted):
+        """A fake nvcc that accepts only the host compilers in accepted, and fake g++, g++-13, g++-14 in PATH."""
+        bindir = os.path.join(self.tmp, 'fakebin')
+        for cxx in ('g++', 'g++-13', 'g++-14'):
+            self.write_file('fakebin/%s' % cxx, '#!/bin/sh\nexit 0\n')
+            os.chmod(os.path.join(bindir, cxx), 0o755)
+        nvcc = self.write_file('sdk/nvcc', '#!/bin/bash\n[ "$1" = -ccbin ] || exit 1\ncase " %s " in *" $2 "*) exit 0;; esac\n'
+                               'echo "unsupported GNU version" >&2\nexit 1\n' % ' '.join(accepted))
+        os.chmod(nvcc, 0o755)
+        os.environ['PATH'] = bindir + ':/usr/bin:/bin'
+        return nvcc
+
+    def probe(self, nvcc):
+        import subprocess
+        d = tempfile.mkdtemp(dir=self.tmp)
+        p = subprocess.run(['bash', '-c', modules._CCBIN_PROBE, 'probe', d, nvcc], stdout=subprocess.PIPE,
+                           universal_newlines=True)
+        return p.stdout.strip() if p.returncode == 0 else None
+
+    def test_nvcc_probe(self):
+        """The first host compiler nvcc accepts: g++, then g++-<N> from the newest."""
+        self.assertEqual(self.probe(self.fake_nvcc(['g++', 'g++-14'])), 'g++')
+        self.assertEqual(self.probe(self.fake_nvcc(['g++-13', 'g++-14'])), 'g++-14')
+        self.assertEqual(self.probe(self.fake_nvcc(['g++-13'])), 'g++-13')
+        self.assertIsNone(self.probe(self.fake_nvcc([])))
+
+    def test_nvcc_ccbin(self):
+        """NVCC_CCBIN in the nvhpc modules: what nvcc of the module's CUDA accepts, or the catalogue's nvcc_ccbin."""
+        cfg = self.cfg('[paths]\nroot = %s/root\n' % self.tmp)
+        lab = image.Label(cfg, 'ubuntu-26.04-20260610')
+        asked = []
+
+        def found(cxx):
+            def f(lab, nvcc):
+                asked.append(nvcc)
+                return cxx
+            return f
+        saved = modules.nvcc_host_compiler
+        try:
+            for cxx, expected in (('g++-14', 'setenv NVCC_CCBIN g++-14\n'), ('g++', None), (None, None)):
+                modules.nvcc_host_compiler = found(cxx)
+                cat = catalogue.Catalogue()
+                nv = cat.compiler('nvhpc', '26.11')
+                modules.write(cat, lab, nv)
+                text = read_text(modules.path(lab, nv))
+                if expected:
+                    self.assertIn(expected, text)
+                else:
+                    self.assertNotIn('NVCC_CCBIN', text)
+            self.assertTrue(asked[-1].endswith('/compilers/nvhpc/26.11/Linux_x86_64/26.11/cuda/12.9/bin/nvcc'))
+            modules.nvcc_host_compiler = found('g++-14')
+            for setting, expected in (('none', None), ('g++-13', 'setenv NVCC_CCBIN g++-13\n')):
+                os.environ['ETABLI_CATALOGUE'] = self.write_file('c-%s.ini' % setting, '[nvhpc]\nnvcc_ccbin = %s\n' % setting)
+                n = len(asked)
+                cat = catalogue.Catalogue()
+                nv = cat.compiler('nvhpc', '26.11')
+                modules.write(cat, lab, nv)
+                text = read_text(modules.path(lab, nv))
+                self.assertEqual(len(asked), n)                     # nvcc not asked
+                if expected:
+                    self.assertIn(expected, text)
+                else:
+                    self.assertNotIn('NVCC_CCBIN', text)
+        finally:
+            modules.nvcc_host_compiler = saved
+
     def test_variants(self):
         """Variants and aliases given in the catalogue."""
         cfg = self.cfg('[paths]\nroot = %s/root\n' % self.tmp)

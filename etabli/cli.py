@@ -1,6 +1,7 @@
 """Command line: etabli [--site SITE] <command> ..."""
 
 import argparse
+import os
 import sys
 
 from . import __version__
@@ -22,9 +23,18 @@ def _cmd_image_install(cfg, a):
     image.install(cfg, a.image)
 
 
+def _refresh_label_modules(cfg, name):
+    # the modulefiles may depend on the image (nvhpc: NVCC_CCBIN, the g++ that nvcc accepts)
+    from . import image, modules
+    from .catalogue import Catalogue
+    if os.path.isdir(os.path.join(cfg.root(), name, 'modulefiles')):
+        modules.refresh(cfg, Catalogue(cfg), name)
+
+
 def _cmd_image_upgrade(cfg, a):
     from . import image
-    image.upgrade(cfg, a.image)
+    name = image.upgrade(cfg, a.image)
+    _refresh_label_modules(cfg, name)
 
 
 def _cmd_image_list(cfg, a):
@@ -35,6 +45,7 @@ def _cmd_image_list(cfg, a):
 def _cmd_image_rollback(cfg, a):
     from . import image
     image.rollback(cfg, a.label, a.revision)
+    _refresh_label_modules(cfg, a.label)
 
 
 def _cmd_shell(cfg, a):
