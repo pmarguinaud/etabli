@@ -859,6 +859,7 @@ class TestModules(TmpDir):
         text = read_text(modules.path(lab, nv))
         self.assertIn('conflict intel nvhpc rocm', text)
         self.assertRegex(text, r'setenv +NVHPC_DEFAULT_CUDA 12.9')
+        self.assertRegex(text, r'setenv +NVHPC_CUDA_HOME +\$sdk/cuda/12.9\n')
         self.assertIn('math_libs/12.9/lib64', text)
         self.assertIn('module use %s/modulefiles/nvhpc-26.9' % lab.dir, text)
         nc = cat.libs_of(nv)[1]
@@ -917,6 +918,7 @@ class TestModules(TmpDir):
         self.assertIn('# compilers/nvhpc/26.11, variant nvhpc/26.11-cuda13.4,', text)
         self.assertIn('Linux_x86_64/26.11', text)
         self.assertRegex(text, r'setenv +NVHPC_DEFAULT_CUDA 13.4')
+        self.assertRegex(text, r'setenv +NVHPC_CUDA_HOME +\$sdk/cuda/13.4\n')
         self.assertIn('module use %s/modulefiles/nvhpc-26.11\n' % lab.dir, text)
         self.assertIn('setenv ETABLI_COMPILER nvhpc/26.11-cuda13.4', text)
         # a variant renamed or dropped: its modulefile removed, not a modulefile etabli did not write
