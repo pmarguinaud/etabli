@@ -20,3 +20,5 @@ environment-modules locales tzdata man-db manpages manpages-dev command-not-foun
 vim-nox screen xterm xsel xclip tree time jq
 # debugging, profiling
 gdb strace ltrace valgrind linux-perf psmisc htop pciutils
+# gcc 14 beside the default gcc 15: nvcc of CUDA 12 refuses gcc > 14 (the nvhpc modules set NVCC_CCBIN=g++-14); in r4
+gcc-14 g++-14 gfortran-14
