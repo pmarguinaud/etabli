@@ -91,7 +91,7 @@ def _var(name):
 NO_ROOT_VARS = ('ucx',)
 
 
-def compiler_text(cat, lab, comp, prefix):
+def compiler_text(cat, lab, comp, prefix, extra=''):
     tpl = os.path.join(TEMPLATES, comp.name + '.tcl')
     if not os.path.isfile(tpl):
         die('no modulefile template %s for compiler %s' % (tpl, comp.name))
@@ -114,6 +114,8 @@ def compiler_text(cat, lab, comp, prefix):
     s += 'conflict %s\n' % ' '.join(cat.compiler_names())
     s += 'setenv ETABLI_COMPILER %s\n\n' % comp.module
     s += body.rstrip() + '\n\n'
+    if extra:
+        s += extra.rstrip() + '\n\n'
     s += '# libraries built with this compiler\nmodule use %s\n' % subst['LIBMODULES']
     return s
 
@@ -179,6 +181,81 @@ def discover_variants(lab, entry):
         return
     entry.discovered = True
     entry.add_found(*FOUND[entry.name](prefix, entry))
+
+
+# --- host compiler of nvcc ----------------------------------------------------------
+
+# the first host compiler nvcc accepts: g++, then the g++-<N> of PATH from the newest. A plain main, which includes
+# CUDA's headers, libstdc++'s and glibc's: nvcc refuses a gcc too new for it, and some headers do not parse with it
+_CCBIN_PROBE = r'''cd "$1" || exit 2
+printf 'int main () { return 0; }\n' > probe.cu
+for cxx in g++ $( { compgen -c g++- | grep -E '^g\+\+-[0-9]+$' | sort -t- -k2 -n -r -u; } 2> /dev/null )
+do
+  if "$2" -ccbin "$cxx" -c probe.cu -o probe.o > /dev/null 2>&1
+  then
+    echo "$cxx"
+    exit 0
+  fi
+done
+exit 1
+'''
+
+_ccbin_found = {}
+
+
+def nvcc_host_compiler(lab, nvcc):
+    """The host compiler nvcc accepts on the label's system (its current image, or the host for a native label): g++,
+    another g++-<N>, or None (none, or nvcc missing). Asked once per label, revision and nvcc."""
+    from . import image, runtime
+    if not os.path.isfile(nvcc):
+        return None
+    rev = None if lab.native else lab.current()
+    key = (lab.dir, rev, nvcc)
+    if key not in _ccbin_found:
+        cfg = lab.cfg
+        os.makedirs(cfg.tmp(), exist_ok=True)
+        d = tempfile.mkdtemp(prefix='etabli-nvcc-', dir=cfg.tmp())
+        try:
+            inner = ['bash', '-c', _CCBIN_PROBE, 'probe', d, nvcc]
+            if lab.native:
+                argv, env = inner, None
+            else:
+                if rev is None:
+                    die('label %s has no current image' % lab.name)
+                rt = runtime.for_label(cfg, lab)
+                argv = rt.exec_argv(lab.path(rev), inner, binds=[cfg.root(), cfg.tmp()], pwd=d, cleanenv=True)
+                env = rt.host_env(clean=True)
+            p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                               env=env, universal_newlines=True)
+            out = p.stdout.strip().split('\n')[-1] if p.returncode == 0 else ''
+            _ccbin_found[key] = out if re.match(r'^g\+\+(-[0-9]+)?$', out) else None
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+        if _ccbin_found[key] is None:
+            warn('%s: %s accepts no host compiler (g++, g++-<N>) on this system' % (lab.name, nvcc))
+    return _ccbin_found[key]
+
+
+def _nvhpc_extra(lab, comp, prefix):
+    """NVCC_CCBIN when nvcc of the module's CUDA does not accept the system's g++ but a g++-<N> (CUDA 12 refuses
+    gcc > 14: Ubuntu 26.04). Catalogue key nvcc_ccbin: auto (default: asks nvcc), none, or the compiler to set."""
+    cuda = comp.entry.values.get('cuda', '')
+    setting = comp.entry.values.get('nvcc_ccbin', 'auto').strip() or 'auto'
+    if (setting == 'none') or not cuda:
+        return ''
+    if setting == 'auto':
+        version = comp.entry.base or comp.entry.version
+        cxx = nvcc_host_compiler(lab, os.path.join(prefix, 'Linux_x86_64', version, 'cuda', cuda, 'bin', 'nvcc'))
+        if cxx in (None, 'g++'):
+            return ''
+        why = 'nvcc of CUDA %s does not accept g++ on this system, but %s' % (cuda, cxx)
+    else:
+        cxx, why = setting, 'catalogue: nvcc_ccbin = %s' % setting
+    return ('# host compiler of nvcc (-ccbin and CMAKE_CUDA_HOST_COMPILER take precedence): %s\n'
+            'setenv NVCC_CCBIN %s' % (why, cxx))
+
+
+EXTRA = {'nvhpc': _nvhpc_extra}
 
 
 def _tcl_paths(text):
@@ -432,7 +509,8 @@ def native_text(text, kind, init=None):
 def write(cat, lab, comp):
     prefix = os.path.join(lab.dir, comp.id)
     if comp.kind == 'compiler':
-        text = compiler_text(cat, lab, comp, prefix)
+        extra = EXTRA[comp.name](lab, comp, prefix) if comp.name in EXTRA else ''
+        text = compiler_text(cat, lab, comp, prefix, extra)
     else:
         text = lib_text(lab, comp, prefix)
     if lab.native:

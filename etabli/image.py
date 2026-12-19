@@ -435,6 +435,7 @@ def upgrade(cfg, image):
         _copy_in(rt, cfg, lab, image, labels, revision)
         atomic_symlink(rev_name(revision) + '.sif', lab.current_link)
     info('upgraded %s: %s -> %s (current)' % (lab.name, rev_name(cur), rev_name(revision)))
+    return lab.name
 
 
 def list_images(cfg):

@@ -53,9 +53,9 @@ math libraries (cuBLAS, cuFFT...) are those of CUDA 12.9:
 nvfortran -acc -gpu=cc70 ...          # = -gpu=cc70,cuda12.9
 ```
 
-`nvcc` of CUDA 12.9 does not accept the image's default gcc (15): give it `g++-14` as host compiler, `nvcc -ccbin g++-14`, or
-for CMake `-DCMAKE_CUDA_HOST_COMPILER=g++-14` (or `CUDAHOSTCXX=g++-14` before the first configure). `nvfortran -cuda` and
-`nvc++ -cuda` do not need it.
+`nvcc` of CUDA 12.9 does not accept the image's default gcc (15): the module sets `NVCC_CCBIN=g++-14`, the host compiler
+`nvcc` uses when it has no `-ccbin`. CMake takes it too (CUDA compiler "with host compiler GNU 14"); `-ccbin`,
+`-DCMAKE_CUDA_HOST_COMPILER` or `CUDAHOSTCXX` choose another one. `nvfortran -cuda` and `nvc++ -cuda` do not use it.
 
 `nvhpc/26.11-cuda12.9` is another name of `nvhpc/26.11`, the same on every machine: scripts that name the CUDA they want can use it.
 

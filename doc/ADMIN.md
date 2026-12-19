@@ -262,9 +262,14 @@ run by hand on an installed SDK (`perl recipes/cuda-glibc-math.pl <sdk>/Linux_x8
 it restores the read-only modes, and a second run changes nothing.
 
 `nvcc` of CUDA 12 also refuses gcc > 14, and gcc 15's libstdc++ does not parse with it even when forced
-(`-allow-unsupported-compiler`): such an image needs an older `g++-<N>` as host compiler (`nvcc -ccbin g++-14`, or
-`CMAKE_CUDA_HOST_COMPILER=g++-14` for CMake). The `check` step compiles and runs a small `.cu` file with the first host compiler `nvcc`
-accepts (`g++`, then the newest `g++-<N>`); when there is none, it only warns, since the rest of the SDK works without `nvcc`.
+(`-allow-unsupported-compiler`): such an image needs an older `g++-<N>` (Ubuntu 26.04: the packages `gcc-14 g++-14
+gfortran-14`). When it writes an `nvhpc` modulefile, etabli asks `nvcc` of its CUDA, in the current image, for the first host
+compiler it accepts (`g++`, then the newest `g++-<N>`); when it is not `g++`, the modulefile sets `NVCC_CCBIN` to it (`nvcc` uses it
+when there is no `-ccbin`, and CMake through `nvcc`). Here: `NVCC_CCBIN=g++-14` for CUDA 12.9, nothing for CUDA 13.4. The catalogue
+key `nvcc_ccbin` changes this (`[nvhpc]` or `[nvhpc <version>]` in `<root>/catalogue.ini`): `auto` (default), `none`, or the
+compiler to set. `image upgrade` and `image rollback` rewrite the label's modulefiles (`modules refresh`), since the answer depends
+on the image. The `check` step compiles and runs a small `.cu` file with the first host compiler `nvcc` accepts; when there is none,
+it only warns, since the rest of the SDK works without `nvcc`.
 
   The alias of a variant left out is left out too.
 * `compiler add` writes the modulefiles of the variants; `modules refresh` rewrites them (after a code upgrade, or a change of
@@ -358,7 +363,8 @@ An image built by an older release of etabli may lack the CA variables (section 
 is new (`image build --from` says `environment to add`). The parent's environment (`LANG`, ...) is kept: the new revision repeats it.
 
 `upgrade` refuses an image whose label differs, whose revision is not current+1, that was not built from the current image (its parent sha256),
-or that removes or changes any installed package. It lists what is added.
+or that removes or changes any installed package. It lists what is added. It then rewrites the label's modulefiles (`modules
+refresh`): some depend on the image (`NVCC_CCBIN`, section 3). `image rollback` does too.
 
 * Jobs already running keep the image they started with. New `etabli shell`/`exec` use the new one.
 * `etabli image rollback ubuntu-26.04-20260610 r1` makes r1 current again; `--revision r1` pins a revision for one command.
