@@ -5,7 +5,7 @@ import os
 import shutil
 import subprocess
 
-from .util import die, run, warn
+from .util import TEXT, die, open_text, run, warn
 
 
 class Singularity(object):
@@ -110,7 +110,7 @@ def _apparmor_allows_userns(command):
         if not os.path.isfile(path):
             continue
         try:
-            with open(path, errors='replace') as f:
+            with open_text(path) as f:
                 text = f.read()
         except (IOError, OSError):
             continue
@@ -123,7 +123,7 @@ def fakeroot_hints(command):
     """Likely causes of a failed --fakeroot build, from the host's state (the runtimes' own messages are obscure)."""
     hints = []
     try:
-        with open('/proc/sys/kernel/apparmor_restrict_unprivileged_userns') as f:
+        with open_text('/proc/sys/kernel/apparmor_restrict_unprivileged_userns') as f:
             restricted = f.read().strip() == '1'
     except (IOError, OSError):
         restricted = False
@@ -134,7 +134,7 @@ def fakeroot_hints(command):
     import getpass
     user = getpass.getuser()
     try:
-        with open('/etc/subuid') as f:
+        with open_text('/etc/subuid') as f:
             subuid = any(line.split(':', 1)[0] == user for line in f)
     except (IOError, OSError):
         subuid = False
@@ -270,7 +270,7 @@ def flavour(command):
         out = ''
         try:
             p = subprocess.run([command, '--version'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                               universal_newlines=True, timeout=30)
+                               timeout=30, **TEXT)
             out = p.stdout.lower()
         except (OSError, subprocess.SubprocessError):
             pass

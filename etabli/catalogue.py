@@ -19,7 +19,7 @@ import configparser
 import os
 import re
 
-from .util import CODE_DIR, Die, die
+from .util import CODE_DIR, Die, die, open_text
 
 CATALOGUE = os.path.join(CODE_DIR, 'etc', 'catalogue.ini')
 RECIPES = os.path.join(CODE_DIR, 'recipes')
@@ -228,7 +228,7 @@ class Catalogue(object):
         p = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=('#', ';'))
         for f in self.files:
             try:
-                with open(f) as fh:
+                with open_text(f) as fh:
                     p.read_file(fh, f)
             except (OSError, configparser.Error) as e:
                 die('cannot read the catalogue %s: %s' % (f, e))

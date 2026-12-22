@@ -25,7 +25,7 @@ import time
 
 from . import image, runtime
 from .catalogue import Catalogue
-from .util import code_version, die, info, quote, warn, write_text
+from .util import TEXT, code_version, die, info, open_text, quote, warn, write_text
 
 # Environment Modules built where the host has no usable module command (catalogue: [modules <version>])
 MODULES_VERSION = '5.7.0'
@@ -38,7 +38,7 @@ TOOLS = ('bash', 'tar', 'gzip', 'bzip2', 'xz', 'make', 'cmake', 'gcc', 'g++', 'g
 def os_release():
     d = {}
     try:
-        with open('/etc/os-release') as f:
+        with open_text('/etc/os-release') as f:
             for line in f:
                 m = re.match(r'^(\w+)=(.*)$', line.strip())
                 if m:
@@ -60,8 +60,8 @@ def _clean_env():
 
 def _output(argv, env=None):
     try:
-        p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True,
-                           env=env if env is not None else _clean_env(), timeout=60)
+        p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           env=env if env is not None else _clean_env(), timeout=60, **TEXT)
     except (OSError, subprocess.TimeoutExpired):
         return ''
     return p.stdout.strip()
@@ -150,7 +150,7 @@ def build_modules(cfg, lab, version):
         'make install',
     ])
     info('building Environment Modules %s into %s (log: %s)' % (version, prefix, log))
-    with open(log, 'w') as f:
+    with open_text(log, 'w') as f:
         rc = subprocess.call(['bash', '-c', script], stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                              env=_clean_env())
     if rc != 0:
@@ -271,7 +271,7 @@ def host_root(rt, caches, top='/'):
     else:
         die('cannot build the skeleton of the host\'s root: none of %s is writable' % ', '.join(caches))
     sif = os.path.join(cache, name)
-    with open(os.path.join(cache, '.lock'), 'w') as lock:
+    with open_text(os.path.join(cache, '.lock'), 'w') as lock:
         # the ranks of a job may all start here
         fcntl.flock(lock, fcntl.LOCK_EX)
         if os.path.isfile(sif):
@@ -285,11 +285,11 @@ def host_root(rt, caches, top='/'):
             for n, t in links.items():
                 os.symlink(t, os.path.join(sk, n))
             for f in _ROOT_FILES:
-                open(os.path.join(sk, f), 'a').close()
+                open_text(os.path.join(sk, f), 'a').close()
             tmp = sif + '.%d' % os.getpid()
             try:
                 p = subprocess.run([rt.command, 'build', '--force', tmp, sk], stdout=subprocess.PIPE,
-                                   stderr=subprocess.STDOUT, universal_newlines=True)
+                                   stderr=subprocess.STDOUT, **TEXT)
             except OSError as e:
                 die('cannot build %s: %s' % (sif, e))
             if p.returncode != 0:
