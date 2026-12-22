@@ -6,7 +6,7 @@
 
 The templates are written for Environment Modules 5. For a native label they are adapted to its module command
 (native_text): `source-sh` is replaced by what the script changes (Environment Modules < 4.6 and Lmod do not have it),
-and for Lmod, `prereq` becomes `depends-on` (Lmod does not load a prereq), `prepend-path --duplicates` a plain
+and for Lmod, `prereq name/version` becomes `depends-on` (Lmod does not load a prereq), `prepend-path --duplicates` a plain
 prepend-path (Lmod moves a path prepended again to the front; it does not know --duplicates), and `source` of a modulefile
 the changes loading it makes (module_source_text).
 """
@@ -501,7 +501,9 @@ def native_text(text, kind, init=None):
             out.append(module_source_text(path, init))
             continue
         if kind == 'lmod':
-            line = re.sub(r'^prereq ', 'depends-on ', line)
+            # only for name/version: with a name alone (the compiler, any variant), Lmod 8.6 says at each load that the
+            # module is not loaded, although it is; and there is nothing to load, the compiler's module makes this one seen
+            line = re.sub(r'^prereq (?=\S+/)', 'depends-on ', line)
             line = line.replace('prepend-path --duplicates ', 'prepend-path ')
         out.append(line)
     return '\n'.join(out)

@@ -509,8 +509,9 @@ The choice is written in `<label>/native.json`, with the system's name, glibc an
 
 The modulefiles are written for Environment Modules 5, and adapted when written for a native label: `source-sh` (Intel, MKL), which
 Environment Modules < 4.6 (Red Hat 8 has 4.5) and Lmod do not have, is replaced by the changes the script makes on this host;
-with Lmod, `prereq` becomes `depends-on` (Lmod does not load a prereq; with `depends-on`, `module load openmpi` loads `ucx`, as
-Environment Modules 5 does with `prereq`), `prepend-path --duplicates` a plain `prepend-path`, and `source` of a modulefile (NVHPC's
+with Lmod, `prereq` of a library becomes `depends-on` (Lmod does not load a prereq; with `depends-on`, `module load openmpi` loads
+`ucx`, as Environment Modules 5 does with `prereq`; `prereq nvhpc`, any version of the compiler, stays: with `depends-on nvhpc`,
+Lmod 8.6 says at each load that `nvhpc` is not loaded, although it is), `prepend-path --duplicates` a plain `prepend-path`, and `source` of a modulefile (NVHPC's
 own, which loads HPC-X with `module use` then `module load hpcx`) the changes loading it makes on this host. Lmod with
 `LMOD_CACHED_LOADS=yes` (ECMWF) looks the modules up in its cache, which does not know a directory added during a load: `module
 load hpcx` fails there ("exist but cannot be loaded as requested").

@@ -17,7 +17,7 @@ libxml2-dev libxml2-utils libcurl4-openssl-dev libsqlite3-dev sqlite3 libaec-dev
 libopenmpi-dev openmpi-bin libpmix-dev libucx-dev ucx-utils libibverbs-dev librdmacm-dev
 # environment, documentation
 environment-modules locales tzdata man-db manpages manpages-dev command-not-found apt-file
-vim-nox screen xterm xsel xclip tree time jq
+vim-nox screen xterm xsel xclip tree time jq bc
 # debugging, profiling
 gdb strace ltrace valgrind linux-perf psmisc htop pciutils
 # gcc 14 beside the default gcc 15: nvcc of CUDA 12 refuses gcc > 14 (the nvhpc modules set NVCC_CCBIN=g++-14); in r4
