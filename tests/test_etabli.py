@@ -1317,8 +1317,9 @@ class TestNative(TmpDir):
         env = dict(os.environ, LC_ALL='C', PYTHONCOERCECLOCALE='0', PYTHONUTF8='0', ETABLI_CONFIG=extra,
                    HPCPERM='/hpcperm', SCRATCH='/scratch')   # used by the ecmwf site
         env.pop('PYTHONIOENCODING', None)
-        for site in sorted(config.site_files()):
-            p = subprocess.run([sys.executable, os.path.join(code, 'bin', 'etabli'), '--site', site, 'config'],
+        # without --site: the site is detected from the host's name, which reads all the site files
+        for args in [[]] + [['--site', site] for site in sorted(config.site_files())]:
+            p = subprocess.run([sys.executable, os.path.join(code, 'bin', 'etabli')] + args + ['config'],
                                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             self.assertEqual(p.returncode, 0, p.stderr.decode('utf-8', 'replace'))
             self.assertIn(u'description = \u00e9tabli'.encode('utf-8'), p.stdout)

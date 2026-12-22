@@ -59,6 +59,9 @@ Do not set `NVHPC_CUDA_HOME`: with it, the compilers no longer find the SDK's ma
 `nvcc` uses when it has no `-ccbin`. CMake takes it too (CUDA compiler "with host compiler GNU 14"); `-ccbin`,
 `-DCMAKE_CUDA_HOST_COMPILER` or `CUDAHOSTCXX` choose another one. `nvfortran -cuda` and `nvc++ -cuda` do not use it.
 
+On the V100, give `nvcc` the architecture (`-arch=sm_70`): without it, the driver of Belenos (550, CUDA 12.4) must compile the
+program's PTX at run time and refuses it (`the provided PTX was compiled with an unsupported toolchain`).
+
 `nvhpc/26.11-cuda12.9` is another name of `nvhpc/26.11`, the same on every machine: scripts that name the CUDA they want can use it.
 
 The SDK has two MPI libraries for CUDA 12.9, HPC-X 2.50 (Open MPI 5.0) and HPC-X 2.20 (Open MPI 4.1):
@@ -166,12 +169,20 @@ srun --mpi=pmix etabli exec bash -c 'module load intel/2026.1 openmpi netcdf-for
 The installed libraries themselves have rpaths to the libraries they depend on (netcdf-fortran → netcdf-c → hdf5), and the MPI compiler
 wrappers add the MPI library's rpath. Your program only needs `$ETABLI_LDFLAGS` for the rest.
 
+**MPI programs built with NVHPC: load the `nvhpc` module in the job**, rpaths are not enough. HPC-X finds its plugins through
+`OPAL_PREFIX`, which the module sets; without it, the program runs, but over TCP instead of InfiniBand, with no message (Belenos, two
+nodes: 2.5 GB/s and 25 µs instead of 12.3 GB/s and 1.2 µs):
+
+```
+srun --mpi=pmix etabli exec bash -c 'module load nvhpc/26.11; ./prog'
+```
+
 A typical job:
 
 ```
 #!/bin/bash
 #SBATCH --nodes=8 --ntasks-per-node=16 --time=01:00:00
-srun --mpi=pmix etabli exec ./MASTERODB
+srun --mpi=pmix etabli exec bash -c 'module load nvhpc/26.11; ./MASTERODB'
 ```
 
 * `srun --mpi=pmix` starts each rank in the image. With OpenMPI (ROCm, Intel) or HPC-X (NVHPC), the ranks use InfiniBand through UCX.

@@ -98,7 +98,7 @@ def read_packages_list(path):
 
 def _base_config():
     p = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=('#',))
-    p.read(os.path.join(IMAGE_DIR, 'base.ini'))
+    p.read(os.path.join(IMAGE_DIR, 'base.ini'), encoding='utf-8')
     try:
         return dict(p.items('image'))
     except configparser.NoSectionError:

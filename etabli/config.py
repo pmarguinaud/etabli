@@ -48,7 +48,7 @@ def detect_site():
     names = _hostnames()
     for site, path in site_files().items():
         p = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=('#', ';'))
-        p.read(path)
+        p.read(path, encoding='utf-8')
         patterns = p.get('site', 'hosts', fallback='').split()
         for pat in patterns:
             if any(fnmatch.fnmatch(n, pat) for n in names):
