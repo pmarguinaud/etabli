@@ -10,7 +10,7 @@ import glob
 import os
 import socket
 
-from .util import CODE_DIR, die
+from .util import CODE_DIR, die, open_text
 
 SITES_DIR = os.path.join(CODE_DIR, 'etc', 'sites')
 
@@ -84,7 +84,7 @@ class Config(object):
         self.p = _parser()
         for f in self.files:
             try:
-                with open(f) as fh:
+                with open_text(f) as fh:
                     self.p.read_file(fh, f)
             except configparser.Error as e:
                 die('error in %s: %s' % (f, e))

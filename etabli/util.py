@@ -1,7 +1,9 @@
 """Small helpers shared by all modules. Python 3.6 compatible, standard library only."""
 
+import codecs
 import fcntl
 import hashlib
+import io
 import os
 import shlex
 import subprocess
@@ -30,13 +32,31 @@ def warn(msg):
     sys.stderr.flush()
 
 
+# subprocess arguments: output read as UTF-8 text, whatever the locale
+TEXT = {'encoding': 'utf-8', 'errors': 'surrogateescape'}
+
+
+def open_text(path, mode='r'):
+    """open() for text, always UTF-8: with LANG=C, Python 3.6 would read the files as ASCII."""
+    return open(path, mode, **TEXT)
+
+
+def utf8_output():
+    """Make stdout and stderr accept any text when the locale has no UTF-8 (Python 3.6 with LANG=C)."""
+    for name in ('stdout', 'stderr'):
+        s = getattr(sys, name)
+        if s is not None and codecs.lookup(s.encoding or 'ascii').name != 'utf-8':
+            line = s.line_buffering
+            setattr(sys, name, io.TextIOWrapper(s.detach(), line_buffering=line, **TEXT))
+
+
 def quote(argv):
     return ' '.join(shlex.quote(a) for a in argv)
 
 
 def run(argv, env=None, capture=False, check=True, cwd=None):
     """Run a command; return the CompletedProcess (stdout as text when capture is True)."""
-    kw = {'env': env, 'cwd': cwd, 'universal_newlines': True}
+    kw = dict(TEXT, env=env, cwd=cwd)
     if capture:
         kw['stdout'] = subprocess.PIPE
         kw['stderr'] = subprocess.PIPE
@@ -66,7 +86,7 @@ def sha256(path, bufsize=1 << 20):
 def write_text(path, text, mode=None):
     """Write a file atomically (temporary file + rename)."""
     tmp = path + '.tmp%d' % os.getpid()
-    with open(tmp, 'w') as f:
+    with open_text(tmp, 'w') as f:
         f.write(text)
     if mode is not None:
         os.chmod(tmp, mode)
@@ -74,7 +94,7 @@ def write_text(path, text, mode=None):
 
 
 def read_text(path):
-    with open(path) as f:
+    with open_text(path) as f:
         return f.read()
 
 
@@ -99,7 +119,7 @@ class Lock(object):
         d = os.path.dirname(self.path)
         if d:
             os.makedirs(d, exist_ok=True)
-        self.fh = open(self.path, 'a')
+        self.fh = open_text(self.path, 'a')
         try:
             fcntl.flock(self.fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
@@ -119,7 +139,7 @@ def code_version():
         try:
             p = subprocess.run(['git', '-C', CODE_DIR, 'describe', '--tags', '--always', '--dirty'],
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                               universal_newlines=True)
+                               **TEXT)
             if p.returncode == 0 and p.stdout.strip():
                 return '%s (%s)' % (__version__, p.stdout.strip())
         except OSError:

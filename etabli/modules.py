@@ -18,7 +18,7 @@ import subprocess
 import tempfile
 
 from . import __version__
-from .util import CODE_DIR, Die, die, info, warn, write_text
+from .util import CODE_DIR, TEXT, Die, die, info, open_text, warn, write_text
 
 TEMPLATES = os.path.join(CODE_DIR, 'etabli', 'data', 'modules')
 
@@ -95,7 +95,7 @@ def compiler_text(cat, lab, comp, prefix, extra=''):
     tpl = os.path.join(TEMPLATES, comp.name + '.tcl')
     if not os.path.isfile(tpl):
         die('no modulefile template %s for compiler %s' % (tpl, comp.name))
-    with open(tpl) as f:
+    with open_text(tpl) as f:
         body = f.read()
     subst = {
         'PREFIX': prefix,
@@ -140,7 +140,7 @@ def _nvhpc_found(prefix, entry):
         f = os.path.join(mf, d, version)
         if (not re.match(r'^nvhpc-hpcx(-[0-9][0-9.]*)?-cuda[0-9]+$', d)) or not os.path.isfile(f):
             continue
-        with open(f) as fh:
+        with open_text(f) as fh:
             text = fh.read()
         cuda = re.search(r'^set cudaver ([0-9][0-9.]*)\s*$', text, re.M)
         hpcx = re.search(r'^set hpcxmoddir \$nvcommdir/hpcx/(\S+)/modulefiles\s*$', text, re.M)
@@ -227,7 +227,7 @@ def nvcc_host_compiler(lab, nvcc):
                 argv = rt.exec_argv(lab.path(rev), inner, binds=[cfg.root(), cfg.tmp()], pwd=d, cleanenv=True)
                 env = rt.host_env(clean=True)
             p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                               env=env, universal_newlines=True)
+                               env=env, **TEXT)
             out = p.stdout.strip().split('\n')[-1] if p.returncode == 0 else ''
             _ccbin_found[key] = out if re.match(r'^g\+\+(-[0-9]+)?$', out) else None
         finally:
@@ -298,7 +298,7 @@ def lib_text(lab, comp, prefix):
         v = _var(comp.name)
         s += 'setenv %s_ROOT $prefix\nsetenv %s_DIR $prefix\n' % (v, v)
     if os.path.isfile(tpl):
-        with open(tpl) as f:
+        with open_text(tpl) as f:
             s += f.read().replace('@PREFIX@', prefix).replace('@VERSION@', comp.version).rstrip() + '\n'
         return s
 
@@ -358,7 +358,7 @@ def remove_old_variants(lab, comp, kept):
         p = os.path.join(d, v)
         if (not v.startswith(comp.version + '-')) or (v in kept) or not os.path.isfile(p):
             continue
-        with open(p) as f:
+        with open_text(p) as f:
             head = f.read(512)
         if not re.search(r'^# %s, variant \S+, written by etabli ' % re.escape(comp.id), head, re.M):
             continue
@@ -440,7 +440,7 @@ def module_source_text(path, init):
     d = tempfile.mkdtemp(prefix='etabli-module-')
     try:
         os.mkdir(os.path.join(d, 'etabli-source'))
-        with open(os.path.join(d, 'etabli-source', '1'), 'w') as f:
+        with open_text(os.path.join(d, 'etabli-source', '1'), 'w') as f:
             f.write('#%%Module\nsource %s\n' % _tcl_word(path))
         prelude = 'source %s > /dev/null 2>&1; export LMOD_CACHED_LOADS=no; unset MODULEPATH; module use %s' % (
             _sh_quote(init), _sh_quote(d))

@@ -4,7 +4,7 @@ import os
 import sys
 
 from . import image, runtime
-from .util import CODE_DIR, die, is_under, quote, warn
+from .util import CODE_DIR, die, is_under, open_text, quote, warn
 
 
 def select(cfg, label=None, revision=None):
@@ -83,7 +83,7 @@ def home_keep(cfg, lab_home):
     names = cfg.getlist('run', 'home_keep')
     f = os.path.join(lab_home, '.etabli-keep')
     if os.path.isfile(f):
-        with open(f) as fh:
+        with open_text(f) as fh:
             names += [ln.strip() for ln in fh if ln.strip() and not ln.strip().startswith('#')]
     keep = []
     for n in names:
@@ -103,9 +103,9 @@ def label_home_dir(lab):
         os.makedirs(lab_home, 0o700)
     bashrc = os.path.join(lab_home, '.bashrc')
     if not os.path.lexists(bashrc):
-        with open(os.path.join(CODE_DIR, 'etabli', 'data', 'home_bashrc')) as f:
+        with open_text(os.path.join(CODE_DIR, 'etabli', 'data', 'home_bashrc')) as f:
             text = f.read()
-        with open(bashrc, 'w') as f:
+        with open_text(bashrc, 'w') as f:
             f.write(text.replace('@LABEL@', lab.name))
     if new:
         warn('%s created: the home of %s containers (its .bashrc is read by etabli shell and exec)'
@@ -140,7 +140,7 @@ def _mount_point(point, src, made):
     else:
         if not os.path.isdir(os.path.dirname(point)):
             os.makedirs(os.path.dirname(point), 0o700)
-        open(point, 'a').close()
+        open_text(point, 'a').close()
     made.add(point)
 
 
@@ -161,12 +161,12 @@ def home_specs(cfg, lab, lab_home, specs, homes):
     record = os.path.join(meta, 'home-mounts')
     if not os.path.isdir(backing):
         os.makedirs(backing, 0o700)
-    with open(os.path.join(meta, '.home-lock'), 'w') as lock:
+    with open_text(os.path.join(meta, '.home-lock'), 'w') as lock:
         # the ranks of a job may all start here
         fcntl.flock(lock, fcntl.LOCK_EX)
         made = set()
         if os.path.isfile(record):
-            with open(record) as f:
+            with open_text(record) as f:
                 made = set(ln.rstrip('\n') for ln in f if ln.strip())
         keep = home_keep(cfg, lab_home)
         # dotfile directories created in the home by a container: into the label home (single files stay)
@@ -224,7 +224,7 @@ def home_specs(cfg, lab, lab_home, specs, homes):
                 else:
                     os.unlink(p)
             made.discard(p)
-        with open(record + '.tmp', 'w') as f:
+        with open_text(record + '.tmp', 'w') as f:
             f.write(''.join(p + '\n' for p in sorted(made)))
         os.rename(record + '.tmp', record)
     return backing, out

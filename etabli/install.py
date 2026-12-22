@@ -31,7 +31,8 @@ import urllib.request
 from . import image, modules, runtime
 from .catalogue import Catalogue
 from .run import select
-from .util import CODE_DIR, Die, code_version, die, info, quote, sha256, warn, write_text, read_text
+from .util import (CODE_DIR, TEXT, Die, code_version, die, info, open_text, quote, read_text, sha256, warn,
+                   write_text)
 
 MARKER = '.etabli.json'
 DATA = os.path.join(CODE_DIR, 'etabli', 'data')
@@ -269,7 +270,7 @@ def recipe_steps(recipe):
     script = ('source %s && source %s && for s in ${ETABLI_STEPS:-%s}; do '
               'declare -F step_$s > /dev/null && echo $s; done'
               % (quote([RECIPE_COMMON]), quote([recipe]), ' '.join(STEPS)))
-    p = subprocess.run(['bash', '-c', script], stdout=subprocess.PIPE, universal_newlines=True)
+    p = subprocess.run(['bash', '-c', script], stdout=subprocess.PIPE, **TEXT)
     if p.returncode != 0:
         die('cannot read the steps of %s' % recipe)
     steps = p.stdout.split()
@@ -397,7 +398,7 @@ class Build(object):
         info('%s: %s' % (self.comp.id, step))
         cmd = self.argv(['bash', os.path.join(DATA, 'run-step.sh'), self.dir, step])
         env = self.rt.host_env(container=self.container_env(), clean=True)
-        with open(self.log, 'a') as log:
+        with open_text(self.log, 'a') as log:
             log.write('\n===== etabli: step %s, %s\n===== %s\n'
                       % (step, time.strftime('%Y-%m-%dT%H:%M:%S'), quote(cmd)))
             log.flush()
@@ -739,7 +740,7 @@ def _locked(lab):
     path = os.path.join(lab.dir, '.lock')
     if not os.path.exists(path):
         return False
-    with open(path, 'a') as f:
+    with open_text(path, 'a') as f:
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:

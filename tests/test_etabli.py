@@ -1306,5 +1306,23 @@ class TestNative(TmpDir):
                                       universal_newlines=True).split('\n')
         self.assertEqual(out[:2], ['host use %s' % mp, 'MODULEPATH=%s:/host/a:/host/b' % mp])
 
+    def test_ascii_locale(self):
+        """No UTF-8 locale (Python 3.6 with LANG=C; the two PYTHON* variables do the same with a recent Python):
+        site files are still read, and written out, as UTF-8."""
+        import subprocess
+        code = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        extra = os.path.join(self.tmp, 'extra.ini')
+        with open(extra, 'wb') as f:
+            f.write(u'[site]\n# \u00e9t\u00e9\ndescription = \u00e9tabli\n'.encode('utf-8'))
+        env = dict(os.environ, LC_ALL='C', PYTHONCOERCECLOCALE='0', PYTHONUTF8='0', ETABLI_CONFIG=extra,
+                   HPCPERM='/hpcperm', SCRATCH='/scratch')   # used by the ecmwf site
+        env.pop('PYTHONIOENCODING', None)
+        for site in sorted(config.site_files()):
+            p = subprocess.run([sys.executable, os.path.join(code, 'bin', 'etabli'), '--site', site, 'config'],
+                               env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.assertEqual(p.returncode, 0, p.stderr.decode('utf-8', 'replace'))
+            self.assertIn(u'description = \u00e9tabli'.encode('utf-8'), p.stdout)
+
+
 if __name__ == '__main__':
     unittest.main()
