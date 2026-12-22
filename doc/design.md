@@ -317,7 +317,9 @@ Running from a job always uses the image revision current at job start; `--revis
 * the current directory (also the working directory inside);
 * the user's home for the label (`[run] home = label`): `~/<label>` in place, its dotfiles in the home, `.ssh`, `.gitconfig`... (`home_keep`), on `~/<label>/.etabli/home`; `etabli shell` and `exec` read its `.bashrc`. With `home = host`: the whole home, and `etabli shell` reads `~/.etabli/bashrc`;
 * `[paths] root` (read-only), so that compilers, libraries and modules are visible, and the etabli code directory (read-only) if it is elsewhere;
-* the site's `binds` (e.g. `/scratch` on Belenos/Taranis), each only if it exists on the host.
+* the site's `binds` (e.g. `/scratch` on Belenos/Taranis), each only if it exists on the host;
+* `$TMPDIR`, if it is a directory of the host not yet visible (sxalgo1's jobs: `/home/TMP/...`; without it, `mpirun` fails with
+  `Read-only file system`), unless it is in the hidden part of the home.
 
 Other directories are added with:
 

@@ -88,6 +88,7 @@ Inside the image you see:
 * **your home for this image**, `~/<label>` on the host (next section), and the current directory, unless it is in the hidden part
   of your home;
 * `/scratch`, and the install tree (read-only);
+* the directory `$TMPDIR` of the job, if it is set (unless it is in the hidden part of your home);
 * any other directory you ask for: `etabli shell --bind /some/dir` (repeatable; `SRC:DEST` or `SRC:DEST:ro` also work), or
   `export ETABLI_BINDS=/dir1,/dir2:/mnt/dir2:ro` (also used by `etabli exec`, and so by jobs).
 

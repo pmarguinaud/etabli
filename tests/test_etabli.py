@@ -24,7 +24,7 @@ class TmpDir(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='etabli-test-')
         self.env = dict(os.environ)
-        for v in ('ETABLI_SITE', 'ETABLI_CONFIG', 'ETABLI_BINDS', 'ETABLI_LABEL'):
+        for v in ('ETABLI_SITE', 'ETABLI_CONFIG', 'ETABLI_BINDS', 'ETABLI_LABEL', 'TMPDIR'):
             os.environ.pop(v, None)
 
     def tearDown(self):
@@ -409,6 +409,31 @@ class TestBinds(TmpDir):
         self.assertNotIn('/nonexistent-dir', b)
         self.assertEqual(b.count(extra), 1)  # cwd below an existing bind is not repeated
         self.assertRaises(Die, run.binds, c, ['/nonexistent-dir'])
+
+    def test_binds_tmpdir(self):
+        root, home, job = [os.path.join(self.tmp, d) for d in ('root', 'home', 'job')]
+        for d in (root, home + '/tmp', home + '/lab', job + '/sub'):
+            os.makedirs(d)
+        os.environ['HOME'] = home
+        c = self.cfg('[paths]\nroot = %s\n' % root)
+        lab_home = home + '/lab'
+        real = run.is_under
+
+        def binds(tmpdir, extra=()):
+            os.environ['TMPDIR'] = tmpdir
+            # self.tmp is itself in /tmp, which the runtime mounts: not taken into account here
+            run.is_under = lambda p, d: (d not in ('/tmp', '/var/tmp')) and real(p, d)
+            try:
+                return run.binds(c, extra, home_label=lab_home)
+            finally:
+                run.is_under = real
+        self.assertIn(job, binds(job))
+        self.assertIn(job, binds(job + '/'))
+        self.assertNotIn(job + '/sub', binds(job + '/sub', [job]))     # already visible
+        for d in (home + '/tmp', job + '/missing', 'relative', ''):
+            self.assertNotIn(d, binds(d))
+        os.environ['TMPDIR'] = '/tmp'
+        self.assertNotIn('/tmp', run.binds(c, home_label=lab_home))
 
     def test_label_home(self):
         home = os.path.join(self.tmp, 'home')

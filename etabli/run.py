@@ -41,7 +41,7 @@ def _split_binds(text):
 
 
 def binds(cfg, extra=(), home_label=None):
-    """List of bind specifications, from the site config, --bind and ETABLI_BINDS. home_label: the host directory
+    """List of bind specifications, from the site config, --bind, ETABLI_BINDS and TMPDIR. home_label: the host directory
     that replaces the home (home = label); the home is not mounted then."""
     root = cfg.root()
     home = os.path.realpath(os.path.expanduser('~'))
@@ -72,6 +72,13 @@ def binds(cfg, extra=(), home_label=None):
         add(b, False)
     for b in list(extra) + _split_binds(os.environ.get('ETABLI_BINDS', '')):
         add(b, True)
+    # the job's TMPDIR (mpirun's session directory, compilers); the runtime mounts /tmp and /var/tmp itself. Not one in
+    # the hidden home: its mount point there would be removed by the next job's start, under the containers of this one
+    tmp = os.environ.get('TMPDIR', '')
+    if os.path.isabs(tmp) and os.path.isdir(tmp) and not any(c in tmp for c in ':,'):
+        tmp = os.path.normpath(tmp)
+        if not any(is_under(tmp, t) for t in ['/tmp', '/var/tmp'] + ([home] if home_label else [])):
+            add(tmp, False)
     # with home = label, a current directory in the hidden part of the home is not mounted (label_home: $HOME)
     if not any(is_under(cwd, t) for t in tops) and not (home_label and is_under(cwd, home)):
         add(cwd, False)
