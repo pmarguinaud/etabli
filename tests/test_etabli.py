@@ -1267,7 +1267,7 @@ class TestNative(TmpDir):
             modules.native_text('source %s\n' % self.write_file('other', '#%Module\n'), 'lmod', lmod_init)
         nc = cat.libs_of(nv)[1]
         modules.write(cat, lab, nc)
-        self.assertIn('depends-on nvhpc\ndepends-on hdf5/1.14.6\n', read_text(modules.path(lab, nc)))
+        self.assertIn('prereq nvhpc\ndepends-on hdf5/1.14.6\n', read_text(modules.path(lab, nc)))
 
     def test_bash_env(self):
         """bash_env.sh: on the host, the host's module command is kept; etabli's own replaces it."""
